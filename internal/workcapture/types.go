@@ -7,10 +7,12 @@ package workcapture
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"recalldock.local/recalldock/internal/privacy"
+	"recalldock.local/recalldock/internal/store"
 )
 
 const (
@@ -83,6 +85,9 @@ func normalizePluginCheckPath(p string) string {
 	trimmed := strings.TrimSpace(p)
 	if trimmed == "" {
 		return ""
+	}
+	if runtime.GOOS == "windows" {
+		trimmed = store.NormalizeWindowsShortPath(trimmed)
 	}
 	// Replace backslashes before cleaning so Windows paths are matched uniformly on all platforms.
 	s := strings.ReplaceAll(trimmed, "\\", "/")

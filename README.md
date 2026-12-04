@@ -52,33 +52,33 @@ See [docs/HOST-ADAPTERS.md](docs/HOST-ADAPTERS.md) for details on what each host
 
 ## Download & Quick Install
 
-> **Release Status**: `0.3.26` is the current public release. Prebuilt Linux and Windows packages are available from [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.3.26); you can also build directly from source below.
+> **Release Status**: `0.3.27` is the current public release. Prebuilt Linux and Windows packages are available from [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.3.27); you can also build directly from source below.
 
 Download the release archive for your OS and `checksums.txt` from [GitHub Releases](https://github.com/kings54188/recalldock/releases).
 
 ### Linux (`x86_64` / `amd64`)
 
-1. Download `recalldock_0.3.26_linux_amd64.tar.gz` and `checksums.txt`, then verify:
+1. Download `recalldock_0.3.27_linux_amd64.tar.gz` and `checksums.txt`, then verify:
    ```sh
    sha256sum -c checksums.txt --ignore-missing
    ```
 2. Extract to a permanent versioned directory (do not delete this directory later):
    ```sh
    mkdir -p ~/.local/share/recalldock/releases
-   tar -xzf recalldock_0.3.26_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
-   mv ~/.local/share/recalldock/releases/recalldock_0.3.26_linux_amd64 ~/.local/share/recalldock/releases/0.3.26
+   tar -xzf recalldock_0.3.27_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
+   mv ~/.local/share/recalldock/releases/recalldock_0.3.27_linux_amd64 ~/.local/share/recalldock/releases/0.3.27
    ```
 3. Run the guided installer (auto-detects your release path, home directory, and installed hosts, shows every change and automatic backup path, and asks `[y/N]` before modifying anything):
    ```sh
-   python3 ~/.local/share/recalldock/releases/0.3.26/tools/install-local.py --interactive
+   python3 ~/.local/share/recalldock/releases/0.3.27/tools/install-local.py --interactive
    ```
    Verify with `recalldock version`. For scripted non-interactive install, custom `--host` flags, upgrade, and rollback options, see [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
 ### Windows (`x64` / `amd64` Native — No WSL2 or Admin Required)
 
-1. Download `recalldock_0.3.26_windows_amd64.zip` and `checksums.txt`, then verify the SHA256 against `checksums.txt` in PowerShell:
+1. Download `recalldock_0.3.27_windows_amd64.zip` and `checksums.txt`, then verify the SHA256 against `checksums.txt` in PowerShell:
    ```powershell
-   $zip = "recalldock_0.3.26_windows_amd64.zip"
+   $zip = "recalldock_0.3.27_windows_amd64.zip"
    $actual = (Get-FileHash .\$zip -Algorithm SHA256).Hash.ToLower()
    $expected = ((Select-String -Path .\checksums.txt -Pattern "\b$([regex]::Escape($zip))$").Line -split '\s+')[0].ToLower()
    if ($actual -eq $expected) { "OK: SHA256 matches ($actual)" } else { throw "SHA256 mismatch: $actual != $expected" }
@@ -196,7 +196,7 @@ Adding or removing a server in `gateway.json` takes effect live on `tools_find` 
 - Windows will show the publisher as unknown on first launch, and SmartScreen may warn. This is expected behaviour for an unsigned binary, not a sign of tampering.
 - Integrity is guaranteed by SHA256 instead of a signature. Every release page publishes `checksums.txt`; verify your download against it before running anything:
   ```powershell
-  $zip = "recalldock_0.3.26_windows_amd64.zip"
+  $zip = "recalldock_0.3.27_windows_amd64.zip"
   $actual = (Get-FileHash .\$zip -Algorithm SHA256).Hash.ToLower()
   $expected = ((Select-String -Path .\checksums.txt -Pattern "\b$([regex]::Escape($zip))$").Line -split '\s+')[0].ToLower()
   if ($actual -eq $expected) { "OK: SHA256 matches ($actual)" } else { throw "SHA256 mismatch: $actual != $expected" }

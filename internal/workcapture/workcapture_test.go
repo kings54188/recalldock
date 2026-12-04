@@ -40,7 +40,7 @@ func createAntigravityFixture(t *testing.T, agRoot, cid, projectDir string, line
 	if err != nil {
 		t.Fatal(err)
 	}
-	urisJSON, _ := json.Marshal([]string{"file://" + filepath.ToSlash(projectDir)})
+	urisJSON, _ := json.Marshal([]string{pathToFileURI(projectDir)})
 	_, err = db.Exec(`INSERT OR REPLACE INTO conversation_summaries(conversation_id, title, workspace_uris, step_count, last_modified_time, parent_conversation_id, killed) VALUES(?,?,?,?,?,?,0)`,
 		cid, "Phase 1 test session", string(urisJSON), len(lines), time.Now().UTC().Format(time.RFC3339Nano), "")
 	if err != nil {
@@ -341,7 +341,7 @@ func TestCapturePrivacyRedactionAndSensitivePaths(t *testing.T) {
 
 	lines := []string{
 		`{"step_index":1,"type":"USER_INPUT","content":"Debug auth using ` + fakeSk + ` and ` + fakeGh + ` <private>hidden note</private>"}`,
-		`{"step_index":2,"type":"PLANNER_RESPONSE","content":"Checking config with ` + fakeAWS + ` and ` + fakeBearer + ` on ` + fakeSSH + ` (` + fakeIP + `)","tool_calls":[{"name":"write_file","args":{"Path":"` + filepath.Join(projDir, ".env") + `","Content":"SECRET=1"}},{"name":"run_command","args":{"CommandLine":"cat ~/.ssh/id_rsa"}},{"name":"run_command","args":{"CommandLine":"curl -H 'Authorization: ` + fakeBearer + `' https://example.invalid"}}]}`,
+		`{"step_index":2,"type":"PLANNER_RESPONSE","content":"Checking config with ` + fakeAWS + ` and ` + fakeBearer + ` on ` + fakeSSH + ` (` + fakeIP + `)","tool_calls":[{"name":"write_file","args":{"Path":` + strconvQuote(filepath.Join(projDir, ".env")) + `,"Content":"SECRET=1"}},{"name":"run_command","args":{"CommandLine":"cat ~/.ssh/id_rsa"}},{"name":"run_command","args":{"CommandLine":"curl -H 'Authorization: ` + fakeBearer + `' https://example.invalid"}}]}`,
 		`{"step_index":3,"type":"GENERIC","content":"Command exited with code 1.\n\nCommand output:\n` + fakePEM + `\nPRIVATE_KEY_BODY"}`,
 		`{"step_index":4,"type":"GENERIC","content":"Command exited with code 1.\n\nCommand output:\nfailed talking to ` + fakeIP + ` with password=supersecret99"}`,
 	}
@@ -549,7 +549,34 @@ func TestCaptureAndSaveSingleSlotAndFormalProtection(t *testing.T) {
 	}
 }
 
+func pathToFileURI(p string) string {
+	slashed := filepath.ToSlash(filepath.Clean(p))
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	return "file://" + slashed
+}
+
 func strconvQuote(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+func TestFileURIToPathCrossPlatform(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{in: "file:///home/alice/projects/app", want: filepath.FromSlash("/home/alice/projects/app")},
+		{in: "file:///C:/Users/alice/app", want: filepath.FromSlash("C:/Users/alice/app")},
+		{in: "file://C:/Users/alice/app", want: filepath.FromSlash("C:/Users/alice/app")},
+		{in: "file:///c%3A/Users/alice/app", want: filepath.FromSlash("c:/Users/alice/app")},
+		{in: "file://localhost/C:/Users/alice/app", want: filepath.FromSlash("C:/Users/alice/app")},
+	}
+	for _, tc := range cases {
+		got := fileURIToPath(tc.in)
+		if got != tc.want {
+			t.Errorf("fileURIToPath(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
 }

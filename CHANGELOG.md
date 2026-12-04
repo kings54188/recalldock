@@ -4,6 +4,11 @@
 
 版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
 
+## 0.3.27 — 2026-12-04（Windows 8.3 短路径与反斜杠规范化修复）
+
+- **fix(workcapture/windows):** 修复 Windows 8.3 短路径（如 `RUNNER~1` vs 长路径名）、盘符 `file://` URI 解析（兼容 `file:///C:/...`、`file://C:/...` 及 `%3A` 编码）与反斜杠规范化问题；统一复用 `store.NormalizeWindowsShortPath` 规范化 `cwd`、插件目录判定路径与宿主会话工作区路径，并为非 Git 目录增加零进程派生的 `.git` 祖先快筛以保护有界 `exit_rescue` 预算。
+- **test(windows):** 修复 Windows 测试夹具中未转义反斜杠拼入 JSON 字符串、子进程仅设 `HOME` 未设 `USERPROFILE` 以及 `TestHostEventAntigravitySessionStart` 短路径断言差异问题。
+
 ## 0.3.26 — 2026-12-04（四宿主确定性断点快照、静默旁路 `auto_snapshot` 与 `guards-v2` 模块化护栏）
 
 - **feat(workcapture):** 新增四宿主（Antigravity / DSH / Claude Code / Codex）零 Token 确定性断点快照（`recalldock work capture`）。通过只读解析本机宿主会话记录与 Git 状态生成结构化任务卡片，不调用模型、不消耗 Token、不向宿主上下文注入消息；支持 `--host auto|antigravity|dsh|claude-code|codex`、`--cwd`、`--lane`、`--max-chars`、`--dry-run` 与 `--json`。

@@ -345,7 +345,7 @@ func TestPluginDirDetectionGuardAndAntigravityFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	urisOther, _ := json.Marshal([]string{"file://" + filepath.ToSlash(t.TempDir())})
+	urisOther, _ := json.Marshal([]string{pathToFileURI(t.TempDir())})
 	_, _ = agDB.Exec(`INSERT INTO conversation_summaries VALUES(?,?,?,?,?,?,1)`,
 		"cid-killed", "Killed", string(urisOther), 5, now.Add(time.Minute).UTC().Format(time.RFC3339Nano), "")
 	_, _ = agDB.Exec(`INSERT INTO conversation_summaries VALUES(?,?,?,?,?,?,0)`,
@@ -428,7 +428,7 @@ func seedTestAntigravitySession(t *testing.T, agRoot, cid, projDir string, lines
 		agDB.Close()
 		t.Fatal(err)
 	}
-	urisJSON, _ := json.Marshal([]string{"file://" + filepath.ToSlash(projDir)})
+	urisJSON, _ := json.Marshal([]string{pathToFileURI(projDir)})
 	_, err = agDB.Exec(`INSERT OR REPLACE INTO conversation_summaries VALUES(?,?,?,?,?,?,0)`,
 		cid, "Test Session", string(urisJSON), len(lines), time.Now().UTC().Format(time.RFC3339Nano), "")
 	agDB.Close()

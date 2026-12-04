@@ -39,7 +39,11 @@ func seedAGSessionForGatewayTest(t *testing.T, agRoot, cid, projDir string, line
 	if err != nil {
 		t.Fatal(err)
 	}
-	uris, _ := json.Marshal([]string{"file://" + filepath.ToSlash(projDir)})
+	slashed := filepath.ToSlash(filepath.Clean(projDir))
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	uris, _ := json.Marshal([]string{"file://" + slashed})
 	_, err = db.Exec(`INSERT OR REPLACE INTO conversation_summaries(conversation_id, title, workspace_uris, step_count, last_modified_time, parent_conversation_id, killed) VALUES(?,?,?,?,?,?,0)`,
 		cid, "Test "+cid, string(uris), len(lines), modTime.UTC().Format(time.RFC3339Nano), "")
 	if err != nil {

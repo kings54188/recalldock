@@ -113,7 +113,11 @@ func TestGatewayServeSidecarAutoSnapshotSubprocessSmoke(t *testing.T) {
 		agDB.Close()
 		t.Fatal(err)
 	}
-	urisJSON, _ := json.Marshal([]string{"file://" + filepath.ToSlash(projDir)})
+	slashedProj := filepath.ToSlash(filepath.Clean(projDir))
+	if !strings.HasPrefix(slashedProj, "/") {
+		slashedProj = "/" + slashedProj
+	}
+	urisJSON, _ := json.Marshal([]string{"file://" + slashedProj})
 	_, err = agDB.Exec(`INSERT INTO conversation_summaries VALUES(?,?,?,?,?,?,0)`,
 		cid, "Smoke session", string(urisJSON), 2, time.Now().UTC().Format(time.RFC3339Nano), "")
 	agDB.Close()
@@ -134,13 +138,20 @@ func TestGatewayServeSidecarAutoSnapshotSubprocessSmoke(t *testing.T) {
 	cmd.Dir = projDir
 	cleanEnv := make([]string, 0, len(os.Environ())+4)
 	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "RECALLDOCK_GUARDS") || strings.HasPrefix(kv, "RECALLDOCK_EXPERIMENTAL_") {
+		upper := strings.ToUpper(kv)
+		if strings.HasPrefix(upper, "RECALLDOCK_GUARDS") ||
+			strings.HasPrefix(upper, "RECALLDOCK_EXPERIMENTAL_") ||
+			strings.HasPrefix(upper, "HOME=") ||
+			strings.HasPrefix(upper, "USERPROFILE=") ||
+			strings.HasPrefix(upper, "HOMEDRIVE=") ||
+			strings.HasPrefix(upper, "HOMEPATH=") {
 			continue
 		}
 		cleanEnv = append(cleanEnv, kv)
 	}
 	cmd.Env = append(cleanEnv,
 		"HOME="+fakeHome,
+		"USERPROFILE="+fakeHome,
 		"RECALLDOCK_DATA_DIR="+dataDir,
 		"RECALLDOCK_GATEWAY_REGISTRY="+regPath,
 	)
@@ -217,9 +228,9 @@ func TestGatewayServeSidecarAutoSnapshotSubprocessSmoke(t *testing.T) {
 		`{"step_index":8,"type":"GENERIC","content":"Command exited with code 1.\n\nCommand output:\nSMOKE_ANOMALY_ERR_3"}`,
 	})
 
-	// Wait up to 2s for background observer to persist the anomaly snapshot.
+	// Wait up to 5s for background observer to persist the anomaly snapshot.
 	var firstSaved *opsstore.DeterministicSnapshot
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		ro, oerr := opsstore.Open(dataDir, false)
 		if oerr == nil {

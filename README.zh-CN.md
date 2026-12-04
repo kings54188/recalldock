@@ -52,33 +52,33 @@ RecallDock 用一个单二进制程序配合两个独立 SQLite 数据库在本�
 
 ## 下载与快速安装
 
-> **发布状态说明**：`0.3.26` 为当前正式公开发行版本，Linux 与 Windows 预编译安装包已发布于 [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.3.26)；也可以按下方步骤从源码直接编译使用。
+> **发布状态说明**：`0.3.27` 为当前正式公开发行版本，Linux 与 Windows 预编译安装包已发布于 [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.3.27)；也可以按下方步骤从源码直接编译使用。
 
 前往 [GitHub Releases](https://github.com/kings54188/recalldock/releases) 下载对应平台安装包及 `checksums.txt`。
 
 ### Linux (`x86_64` / `amd64`)
 
-1. 下载 `recalldock_0.3.26_linux_amd64.tar.gz` 与 `checksums.txt`，校验文件完整性：
+1. 下载 `recalldock_0.3.27_linux_amd64.tar.gz` 与 `checksums.txt`，校验文件完整性：
    ```sh
    sha256sum -c checksums.txt --ignore-missing
    ```
 2. 解压到固定的版本目录（安装后会引用其中运行时，请勿放在临时目录后再删）：
    ```sh
    mkdir -p ~/.local/share/recalldock/releases
-   tar -xzf recalldock_0.3.26_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
-   mv ~/.local/share/recalldock/releases/recalldock_0.3.26_linux_amd64 ~/.local/share/recalldock/releases/0.3.26
+   tar -xzf recalldock_0.3.27_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
+   mv ~/.local/share/recalldock/releases/recalldock_0.3.27_linux_amd64 ~/.local/share/recalldock/releases/0.3.27
    ```
 3. 运行引导安装命令（自动识别当前发布包路径、HOME 和已安装宿主，展示完整变更摘要和自动备份目录，由你确认 `[y/N]` 后才执行受保护安装）：
    ```sh
-   python3 ~/.local/share/recalldock/releases/0.3.26/tools/install-local.py --interactive
+   python3 ~/.local/share/recalldock/releases/0.3.27/tools/install-local.py --interactive
    ```
    完成后运行 `recalldock version` 验证。脚本化无交互参数、自定义 `--host`、升级与回滚方式见 [docs/INSTALLATION.md](docs/INSTALLATION.md)。
 
 ### Windows (`x64` / `amd64` 原生 —— 无需 WSL2、无需管理员权限)
 
-1. 下载 `recalldock_0.3.26_windows_amd64.zip` 与 `checksums.txt`，在 PowerShell 中与 `checksums.txt` 自动比对 SHA256：
+1. 下载 `recalldock_0.3.27_windows_amd64.zip` 与 `checksums.txt`，在 PowerShell 中与 `checksums.txt` 自动比对 SHA256：
    ```powershell
-   $zip = "recalldock_0.3.26_windows_amd64.zip"
+   $zip = "recalldock_0.3.27_windows_amd64.zip"
    $actual = (Get-FileHash .\$zip -Algorithm SHA256).Hash.ToLower()
    $expected = ((Select-String -Path .\checksums.txt -Pattern "\b$([regex]::Escape($zip))$").Line -split '\s+')[0].ToLower()
    if ($actual -eq $expected) { "OK: SHA256 校验通过 ($actual)" } else { throw "SHA256 不匹配: $actual != $expected" }
@@ -196,7 +196,7 @@ recalldock gateway list
 - 首次运行时 Windows 会显示发布者未知，SmartScreen 可能给出警告。这是未签名程序的正常表现，不代表文件被篡改。
 - 完整性由 SHA256 保证，而不是签名。每个 Release 页面都会发布 `checksums.txt`，运行前务必对照校验：
   ```powershell
-  $zip = "recalldock_0.3.26_windows_amd64.zip"
+  $zip = "recalldock_0.3.27_windows_amd64.zip"
   $actual = (Get-FileHash .\$zip -Algorithm SHA256).Hash.ToLower()
   $expected = ((Select-String -Path .\checksums.txt -Pattern "\b$([regex]::Escape($zip))$").Line -split '\s+')[0].ToLower()
   if ($actual -eq $expected) { "OK: SHA256 校验通过 ($actual)" } else { throw "SHA256 不匹配: $actual != $expected" }

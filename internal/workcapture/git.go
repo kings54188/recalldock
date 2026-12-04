@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -21,6 +23,10 @@ func collectGitSnapshot(ctx context.Context, cwd string) *GitSnapshot {
 	snap := &GitSnapshot{}
 	if strings.TrimSpace(cwd) == "" {
 		snap.Reason = "empty working directory"
+		return snap
+	}
+	if !hasGitRepoAncestor(cwd) {
+		snap.Reason = "not a git repository"
 		return snap
 	}
 	if _, err := exec.LookPath("git"); err != nil {
@@ -49,6 +55,23 @@ func collectGitSnapshot(ctx context.Context, cwd string) *GitSnapshot {
 		snap.DiffStat = splitTrimBoundedLines(diffOut, maxGitDiffLines)
 	}
 	return snap
+}
+
+func hasGitRepoAncestor(cwd string) bool {
+	if strings.TrimSpace(os.Getenv("GIT_DIR")) != "" {
+		return true
+	}
+	cur := filepath.Clean(cwd)
+	for {
+		if _, err := os.Stat(filepath.Join(cur, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return false
+		}
+		cur = parent
+	}
 }
 
 func runGitReadOnly(ctx context.Context, cwd string, gitArgs ...string) (string, error) {

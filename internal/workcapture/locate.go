@@ -18,6 +18,8 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	_ "modernc.org/sqlite"
+
+	"recalldock.local/recalldock/internal/store"
 )
 
 // locateSession finds the most recent matching host transcript for opts.CWD.
@@ -457,18 +459,33 @@ func fileURIToPath(raw string) string {
 	if raw == "" {
 		return ""
 	}
-	if strings.HasPrefix(raw, "file://") {
+	if strings.HasPrefix(strings.ToLower(raw), "file://") {
 		u, err := url.Parse(raw)
 		if err != nil {
 			return ""
 		}
 		p := u.Path
-		if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+		// Handle both RFC 8089 file:///C:/... (u.Host=="", u.Path=="/C:/...")
+		// and two-slash file://C:/... (u.Host=="C:", u.Path=="/..."), plus
+		// percent-encoded colons (%3A decoded by url.Parse).
+		if isWindowsDriveHost(u.Host) {
+			p = u.Host + p
+		} else if len(p) >= 3 && p[0] == '/' && isWindowsDrivePrefix(p[1:]) {
 			p = p[1:]
 		}
 		return filepath.FromSlash(p)
 	}
 	return raw
+}
+
+func isWindowsDriveHost(host string) bool {
+	return len(host) == 2 && host[1] == ':' &&
+		((host[0] >= 'a' && host[0] <= 'z') || (host[0] >= 'A' && host[0] <= 'Z'))
+}
+
+func isWindowsDrivePrefix(s string) bool {
+	return len(s) >= 2 && s[1] == ':' &&
+		((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z'))
 }
 
 // comparePathMatch returns 3 for exact match, 2 if sessionRoot encloses cwd,
@@ -477,8 +494,8 @@ func comparePathMatch(sessionRoot, cwd string) int {
 	if sessionRoot == "" || cwd == "" {
 		return 0
 	}
-	s := normalizeSlashPath(sessionRoot)
-	c := normalizeSlashPath(cwd)
+	s := normalizeSlashPath(canonicalPath(sessionRoot))
+	c := normalizeSlashPath(canonicalPath(cwd))
 	if s == c {
 		return 3
 	}
@@ -492,7 +509,9 @@ func comparePathMatch(sessionRoot, cwd string) int {
 }
 
 func normalizeSlashPath(p string) string {
-	s := strings.TrimRight(filepath.ToSlash(filepath.Clean(p)), "/")
+	s := strings.ReplaceAll(strings.TrimSpace(p), "\\", "/")
+	s = strings.TrimRight(filepath.ToSlash(filepath.Clean(s)), "/")
+	s = strings.ReplaceAll(s, "\\", "/")
 	if runtime.GOOS == "windows" {
 		s = strings.ToLower(s)
 	}
@@ -500,9 +519,13 @@ func normalizeSlashPath(p string) string {
 }
 
 func canonicalPath(p string) string {
-	cleaned := filepath.Clean(p)
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" {
+		return ""
+	}
+	cleaned := store.NormalizeWindowsShortPath(filepath.Clean(trimmed))
 	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
-		return filepath.Clean(resolved)
+		return store.NormalizeWindowsShortPath(filepath.Clean(resolved))
 	}
 	return cleaned
 }
@@ -518,7 +541,26 @@ func headContainsPath(filePath, needle string) bool {
 	if n <= 0 {
 		return false
 	}
-	return strings.Contains(string(buf[:n]), needle)
+	content := string(buf[:n])
+	if strings.Contains(content, needle) {
+		return true
+	}
+	if runtime.GOOS == "windows" {
+		lower := strings.ToLower(content)
+		canon := canonicalPath(needle)
+		for _, cand := range []string{
+			canon,
+			filepath.ToSlash(canon),
+			strings.ReplaceAll(canon, `\`, `\\`),
+			filepath.ToSlash(needle),
+			strings.ReplaceAll(needle, `\`, `\\`),
+		} {
+			if cand != "" && strings.Contains(lower, strings.ToLower(cand)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // encodeDSHProjectDir encodes an absolute path into DSH's ~/.dsh/sessions directory name:

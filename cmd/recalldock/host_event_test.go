@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -523,7 +524,13 @@ func TestHostEventAntigravitySessionStart(t *testing.T) {
 	}
 	defer s.Close()
 	session, err := s.GetSession("antigravity-conv-123")
-	if err != nil || session.Directory != root || session.Origin != store.SessionOriginHost {
-		t.Fatalf("lifecycle registration: %+v, %v", session, err)
+	wantDir := store.NormalizeWindowsShortPath(root)
+	gotDir := ""
+	if session != nil {
+		gotDir = store.NormalizeWindowsShortPath(session.Directory)
+	}
+	dirMatches := gotDir == wantDir || (runtime.GOOS == "windows" && strings.EqualFold(gotDir, wantDir))
+	if err != nil || session == nil || !dirMatches || session.Origin != store.SessionOriginHost {
+		t.Fatalf("lifecycle registration: %+v (want dir=%q), %v", session, wantDir, err)
 	}
 }
