@@ -9,7 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"recalldock.local/recalldock/internal/memorypolicy"
 	"recalldock.local/recalldock/internal/opsstore"
@@ -17,9 +20,33 @@ import (
 	"recalldock.local/recalldock/internal/store"
 )
 
+const hostEventBusyTimeout = 60 * time.Millisecond
+const hostEventDeadline = 250 * time.Millisecond
+
+// Only native lifecycle registration uses this deadline. Explicit project
+// provisioning and the retired DSH streaming bridge keep their CLI semantics.
+func runHostEventCommand(cfg store.Config, args []string, in io.Reader, out, stderr io.Writer) error {
+	if len(args) == 0 || slices.Contains(args[1:], "--auto-project") || (args[0] != "codex" && args[0] != "claude-code" && args[0] != "antigravity") {
+		return runHostEvent(cfg, args, in, out)
+	}
+	var once sync.Once
+	report := func() { once.Do(func() { fmt.Fprintln(stderr, "RecallDock lifecycle: session registration skipped") }) }
+	timer := time.AfterFunc(hostEventDeadline, func() { report(); os.Exit(0) })
+	defer timer.Stop()
+	if err := runHostEvent(cfg, args, in, out); err != nil {
+		report()
+	}
+	return nil
+}
+
 // Host events consume only lifecycle metadata. Prompt and transcript fields,
 // if supplied by a host, are deliberately neither stored nor returned.
 func runHostEvent(cfg store.Config, args []string, in io.Reader, out io.Writer) error {
+	if handled, nextIn, err := maybeAcknowledgeLegacyGuardHook(args, in, out); handled {
+		return err
+	} else if nextIn != nil {
+		in = nextIn
+	}
 	if len(args) == 0 || (args[0] != "codex" && args[0] != "claude-code" && args[0] != "antigravity") {
 		return errors.New("unsupported host")
 	}
@@ -85,6 +112,9 @@ func runHostEvent(cfg store.Config, args []string, in io.Reader, out io.Writer) 
 	if _, err := os.Stat(filepath.Join(cfg.DataDir, "recalldock.db")); err != nil && !(autoProject && event.Name == "SessionStart") {
 		return nil
 	}
+	if !autoProject {
+		cfg.SQLiteBusyTimeout = hostEventBusyTimeout
+	}
 	s, err := store.New(cfg)
 	if err != nil {
 		return err
@@ -132,7 +162,7 @@ func runHostEvent(cfg store.Config, args []string, in io.Reader, out io.Writer) 
 		} else if err != nil {
 			return err
 		}
-		ops, err := opsstore.Open(cfg.DataDir, true)
+		ops, err := openHostOperations(cfg, autoProject)
 		if err != nil {
 			return err
 		}
@@ -148,7 +178,7 @@ func runHostEvent(cfg store.Config, args []string, in io.Reader, out io.Writer) 
 			return err
 		}
 	}
-	ops, err := opsstore.Open(cfg.DataDir, true)
+	ops, err := openHostOperations(cfg, autoProject)
 	if err != nil {
 		return err
 	}
@@ -156,15 +186,14 @@ func runHostEvent(cfg store.Config, args []string, in io.Reader, out io.Writer) 
 	if err := ops.RegisterHostSession(id, args[0], dir); err != nil {
 		return err
 	}
-	message := fmt.Sprintf("RecallDock session %s; project %s; Work root %s. Use memory/Work only when useful for a task. Chat, confirmations and temporary tests need no record or binding. Missing Work records do not block ordinary work.", id, d.Project, dir)
-	if args[0] == "antigravity" {
-		return json.NewEncoder(out).Encode(map[string]any{
-			"injectSteps": []map[string]any{
-				{"systemMessage": map[string]string{"systemMessage": message}},
-			},
-		})
+	return nil
+}
+
+func openHostOperations(cfg store.Config, autoProject bool) (*opsstore.Store, error) {
+	if autoProject {
+		return opsstore.Open(cfg.DataDir, true)
 	}
-	return json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": event.Name, "additionalContext": message}})
+	return opsstore.OpenWithBusyTimeout(cfg.DataDir, true, hostEventBusyTimeout)
 }
 
 func sameHostPath(a, b string) bool {

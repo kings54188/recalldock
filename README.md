@@ -24,7 +24,8 @@ RecallDock solves this locally in one Go binary backed by two independent SQLite
 ## Core Capabilities
 
 - **Long-Term Memory (`recalldock.db`)**: Stores filtered project decisions, conventions, and verified bugfixes so agents retrieve relevant facts on demand instead of guessing from raw chat history.
-- **Work Continuity (`operations.db`)**: Tracks your active goal, verified summary, next steps, and blockers per project directory and task lane, letting a later session or another host resume from the exact checkpoint.
+- **Work Continuity (`operations.db`) & Zero-Token Snapshots**: Tracks your active goal, verified summary, next steps, and blockers per project directory and task lane. Supports **4-host zero-token deterministic breakpoint capture** (`recalldock work capture`) for Antigravity, DSH, Claude Code, and Codex, plus a silent Gateway sidecar (`auto_snapshot`) using continuous anomaly scoring, periodic heartbeat, and bounded `exit_rescue`—overwriting a single dedicated slot in place without clobbering formal checkpoints, and visible via `work_read(view="history")`.
+- **Modular Runtime Guards (`guards-v2`)**: Independent per-module, per-host, and per-project runtime toggles in `~/.recalldock/guards.json` (`continuity`, `privacy`, `verifier`, `retry`, `rabm`, `auto_snapshot`), managed via `recalldock guards set` and inspected read-only via `recalldock doctor guards`—with zero extra background daemons and no context injection into host transcripts.
 - **Multi-Agent Support**: Works with **Codex**, **Claude Code**, **Antigravity CLI (`agy`)**, and **DSH (DeepSeek Harness)** through each tool's native MCP and plugin/hook configuration, without locking you into a specific LLM provider or altering official agent updates.
 - **On-Demand MCP Gateway (`recalldock gateway serve`)**:
   - Exposes a **fixed set of 7 Gateway tools** (`tools_find`, `tools_describe`, `tools_call`, `tools_release`, `work_find`, `work_read`, `work_checkpoint`) so backend MCP tool definitions are loaded only when needed.
@@ -51,33 +52,33 @@ See [docs/HOST-ADAPTERS.md](docs/HOST-ADAPTERS.md) for details on what each host
 
 ## Download & Quick Install
 
-> **Release Status**: `0.3.24` is the current public release. Prebuilt Linux and Windows packages are available from [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.3.24); you can also build directly from source below.
+> **Release Status**: `0.3.26` is the current public release. Prebuilt Linux and Windows packages are available from [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.3.26); you can also build directly from source below.
 
 Download the release archive for your OS and `checksums.txt` from [GitHub Releases](https://github.com/kings54188/recalldock/releases).
 
 ### Linux (`x86_64` / `amd64`)
 
-1. Download `recalldock_0.3.24_linux_amd64.tar.gz` and `checksums.txt`, then verify:
+1. Download `recalldock_0.3.26_linux_amd64.tar.gz` and `checksums.txt`, then verify:
    ```sh
    sha256sum -c checksums.txt --ignore-missing
    ```
 2. Extract to a permanent versioned directory (do not delete this directory later):
    ```sh
    mkdir -p ~/.local/share/recalldock/releases
-   tar -xzf recalldock_0.3.24_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
-   mv ~/.local/share/recalldock/releases/recalldock_0.3.24_linux_amd64 ~/.local/share/recalldock/releases/0.3.24
+   tar -xzf recalldock_0.3.26_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
+   mv ~/.local/share/recalldock/releases/recalldock_0.3.26_linux_amd64 ~/.local/share/recalldock/releases/0.3.26
    ```
 3. Run the guided installer (auto-detects your release path, home directory, and installed hosts, shows every change and automatic backup path, and asks `[y/N]` before modifying anything):
    ```sh
-   python3 ~/.local/share/recalldock/releases/0.3.24/tools/install-local.py --interactive
+   python3 ~/.local/share/recalldock/releases/0.3.26/tools/install-local.py --interactive
    ```
    Verify with `recalldock version`. For scripted non-interactive install, custom `--host` flags, upgrade, and rollback options, see [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
 ### Windows (`x64` / `amd64` Native — No WSL2 or Admin Required)
 
-1. Download `recalldock_0.3.24_windows_amd64.zip` and `checksums.txt`, then verify the SHA256 against `checksums.txt` in PowerShell:
+1. Download `recalldock_0.3.26_windows_amd64.zip` and `checksums.txt`, then verify the SHA256 against `checksums.txt` in PowerShell:
    ```powershell
-   $zip = "recalldock_0.3.24_windows_amd64.zip"
+   $zip = "recalldock_0.3.26_windows_amd64.zip"
    $actual = (Get-FileHash .\$zip -Algorithm SHA256).Hash.ToLower()
    $expected = ((Select-String -Path .\checksums.txt -Pattern "\b$([regex]::Escape($zip))$").Line -split '\s+')[0].ToLower()
    if ($actual -eq $expected) { "OK: SHA256 matches ($actual)" } else { throw "SHA256 mismatch: $actual != $expected" }
@@ -118,10 +119,15 @@ recalldock save "Backup before schema changes" "Always run recalldock backup --j
   --type decision --topic ops/backup
 recalldock search "schema changes"
 
-# 3. Inspect active Work tasks for this directory (stored separately in operations.db)
+# 3. Inspect active Work tasks and preview zero-token breakpoint snapshot
 recalldock work find --root "$PROJECT_DIR"
+recalldock work capture --dry-run
 
-# 4. Inspect host MCP configs vs Gateway-registered MCPs (read-only, never prints secrets)
+# 4. Inspect runtime guards status and toggle silent auto_snapshot if needed
+recalldock doctor guards
+recalldock guards set auto_snapshot off   # or: on
+
+# 5. Inspect host MCP configs vs Gateway-registered MCPs (read-only, never prints secrets)
 recalldock gateway scan
 recalldock gateway list
 ```
@@ -141,10 +147,15 @@ recalldock save "Backup before schema changes" "Always run recalldock backup --j
   --type decision --topic ops/backup
 recalldock search "schema changes"
 
-# 3. Inspect active Work tasks for this directory (stored separately in operations.db)
+# 3. Inspect active Work tasks and preview zero-token breakpoint snapshot
 recalldock work find --root $ProjectDir
+recalldock work capture --dry-run
 
-# 4. Inspect host MCP configs vs Gateway-registered MCPs (read-only, never prints secrets)
+# 4. Inspect runtime guards status and toggle silent auto_snapshot if needed
+recalldock doctor guards
+recalldock guards set auto_snapshot off   # or: on
+
+# 5. Inspect host MCP configs vs Gateway-registered MCPs (read-only, never prints secrets)
 recalldock gateway scan
 recalldock gateway list
 ```
@@ -185,7 +196,7 @@ Adding or removing a server in `gateway.json` takes effect live on `tools_find` 
 - Windows will show the publisher as unknown on first launch, and SmartScreen may warn. This is expected behaviour for an unsigned binary, not a sign of tampering.
 - Integrity is guaranteed by SHA256 instead of a signature. Every release page publishes `checksums.txt`; verify your download against it before running anything:
   ```powershell
-  $zip = "recalldock_0.3.24_windows_amd64.zip"
+  $zip = "recalldock_0.3.26_windows_amd64.zip"
   $actual = (Get-FileHash .\$zip -Algorithm SHA256).Hash.ToLower()
   $expected = ((Select-String -Path .\checksums.txt -Pattern "\b$([regex]::Escape($zip))$").Line -split '\s+')[0].ToLower()
   if ($actual -eq $expected) { "OK: SHA256 matches ($actual)" } else { throw "SHA256 mismatch: $actual != $expected" }
@@ -209,6 +220,7 @@ See [Privacy & Network Behaviour](docs/PRIVACY.md). In short: this program does 
 - [Managing MCP Servers with the Gateway](docs/GATEWAY-MCP.md)
 - [CLI Quickstart & Daily Usage](docs/LOCAL-QUICKSTART.md)
 - [Host Adapters & Compatibility Boundaries](docs/HOST-ADAPTERS.md)
+- [Runtime Guards (`guards-v2`) Design & Boundaries](docs/GUARDS-V2.md)
 - [Security Boundaries](SECURITY.md) | [Gateway Security Model](docs/GATEWAY-AUTH.md)
 - [Privacy & Network Behaviour](docs/PRIVACY.md)
 - [Contributing](CONTRIBUTING.md)

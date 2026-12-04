@@ -6,6 +6,7 @@ grant backend tools, or disable unrelated MCP entries. Host hooks remain subject
 to the host's normal plugin installation/trust workflow.
 """
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -53,6 +54,126 @@ def verify_release(release):
     return release, m.digest(raw), manifest
 
 
+def remove_managed_block(text, label, clean):
+    begin = '# BEGIN RECALLDOCK ' + label + '\n'
+    end = '# END RECALLDOCK ' + label + '\n'
+    if begin not in text and end not in text:
+        return text
+    if text.count(begin) != 1 or text.count(end) != 1 or text.index(begin) >= text.index(end):
+        raise ValueError('malformed managed RecallDock ' + label + ' block')
+    start, stop = text.index(begin), text.index(end)
+    if clean(text[start + len(begin):stop]).strip():
+        raise ValueError('custom entries in managed RecallDock ' + label + ' block')
+    return text[:start] + text[stop + len(end):]
+
+
+def clean_dsh_hook_entries(text):
+    # The historical installer used a block-style Cordis insert with this
+    # exact id, module basename, and two scalar configuration fields.
+    lines = text.splitlines(keepends=True)
+    owned = re.compile(r'(?m)^([ ]*)- id: ["\']?recalldock-rabm-cordis["\']?[ \t]*$')
+    for i in range(len(lines) - 1, -1, -1):
+        if i >= len(lines):
+            continue
+        match = owned.fullmatch(lines[i].rstrip('\r\n'))
+        if not match:
+            continue
+        indent = match[1]
+        end = i + 1
+        while end < len(lines) and lines[end].startswith(indent + '  ') and lines[end].strip() and not lines[end].lstrip().startswith('#'):
+            end += 1
+        fields = [line.strip() for line in lines[i+1:end]]
+        if not fields or not re.fullmatch(r'name: .*rabm-cordis-plugin\.mjs["\']?',fields[0]):
+            continue
+        if len(fields) not in (1, 4) or (len(fields) == 4 and
+                (fields[1] != 'config:' or not fields[2].startswith('command: ') or not fields[3].startswith('dataDir: '))):
+            raise ValueError('unexpected fields in legacy RecallDock Cordis hook')
+        del lines[i:end]
+        following = next((ln for ln in lines[i:] if ln.strip() and not ln.lstrip().startswith('#')), '')
+        if i and re.fullmatch(r' *- insert:\s*', lines[i-1]) and not following.startswith(indent + '- '):
+            del lines[i-1]
+    return ''.join(lines)
+
+
+def clean_dsh_hooks(text):
+    return clean_dsh_hook_entries(remove_managed_block(text, 'NATIVE HOOK', clean_dsh_hook_entries))
+
+
+def clean_codex_hooks(text, path):
+    command = '"$HOME/.local/bin/recalldock" host-event codex'
+    events = {'PreToolUse': 'pre_tool_use', 'PostToolUse': 'post_tool_use'}
+
+    def validate_block(body):
+        parsed = tomllib.loads(body)
+        expected = {event: [{'hooks': [{'type':'command','command':command,'timeout':5}]}] for event in events}
+        return '' if parsed == {'hooks': expected} else body
+
+    changed = remove_managed_block(text,'NATIVE GUARD HOOKS',validate_block)
+    if changed == text:
+        return text
+    state = tomllib.loads(changed).get('hooks', {}).get('state', {})
+    for key, entry in state.items():
+        identity = next((name for name in events.values()
+                         if re.fullmatch(re.escape(str(path)) + ':' + name + r':\d+:0', key)), None)
+        if not identity:
+            continue
+        handler = {'event_name':identity,'hooks':[{'type':'command','command':command,'timeout':5,'async':False}]}
+        digest = 'sha256:' + hashlib.sha256(json.dumps(handler,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+        if entry != {'trusted_hash':digest,'enabled':True}:
+            continue
+        headers = ['[hooks.state.' + json.dumps(key) + ']', '["hooks"."state".' + json.dumps(key) + ']']
+        pattern = r'(?m)^(?:' + '|'.join(map(re.escape,headers)) + ')' + r'\s*\n(?:[ \t]*(?:trusted_hash|enabled)[ \t]*=[^\n]*\n){2}'
+        changed = re.sub(pattern.replace('(?:trusted_hash|enabled)', '(?:"?trusted_hash"?|"?enabled"?)'),'',changed,count=1)
+    return changed
+
+
+def clean_json_hooks(raw, host):
+    def unique(pairs):
+        out = {}
+        for key, value in pairs:
+            if key in out:
+                raise ValueError('duplicate key in host hooks JSON')
+            out[key] = value
+        return out
+    obj = json.loads(raw,object_pairs_hook=unique)
+    if not isinstance(obj,dict):
+        raise ValueError('host hooks file must be a JSON object')
+    before = json.dumps(obj,sort_keys=True)
+    retired = {'PreToolUse','PostToolUse','PostToolUseFailure','PostInvocation','Stop','PreCompact'}
+    command = ('exec ' if host == 'claude-code' else '') + '"$HOME/.local/bin/recalldock" host-event ' + host + ' --event '
+
+    def clean(groups,event):
+        if event not in retired or not isinstance(groups,list):
+            return groups
+        retained = []
+        for group in groups:
+            if not isinstance(group,dict):
+                retained.append(group)
+            elif group.get('type') == 'command' and group.get('command') == command + event:
+                continue
+            elif isinstance(group.get('hooks'),list) and group['hooks']:
+                handlers = clean(group['hooks'],event)
+                if handlers:
+                    retained.append(dict(group,hooks=handlers))
+            else:
+                retained.append(group)
+        return retained
+
+    for name in ('hooks','recalldock-guards'):
+        events = obj.get(name)
+        if not isinstance(events,dict):
+            continue
+        for event in retired & events.keys():
+            value = clean(events[event],event)
+            if value == [] and events[event]:
+                del events[event]
+            else:
+                events[event] = value
+        if name == 'recalldock-guards' and not events:
+            del obj[name]
+    return raw if before == json.dumps(obj,sort_keys=True) else (json.dumps(obj,ensure_ascii=False,indent=2) + '\n').encode()
+
+
 def prepare(release, home, hosts, data_dir=None):
     release, release_hash, manifest = verify_release(release)
     if not home.is_absolute() or not home.is_dir() or home.resolve() != home:
@@ -89,6 +210,14 @@ def prepare(release, home, hosts, data_dir=None):
         if before['sha256'] != m.digest(after) or before['mode'] != after_mode:
             files.append(entry)
 
+    def clean_json_file(path,host):
+        safe_parent(path,home)
+        before, raw = m.state(path)
+        if raw is not None:
+            cleaned = clean_json_hooks(raw,host)
+            if cleaned != raw:
+                add(path,'text',expected_state=before,text=cleaned.decode())
+
     launcher = home / '.local/bin/recalldock'
     add(launcher, 'text', text='#!/bin/sh\nexec ' + shlex.quote(binary) + ' "$@"\n', mode=0o755)
     for host in hosts:
@@ -96,7 +225,9 @@ def prepare(release, home, hosts, data_dir=None):
         if host == 'codex':
             path = home / '.codex/config.toml'
             before, body = m.state(path)
-            configured = tomllib.loads(body.decode()) if body is not None else {}
+            original = body or b''
+            cleaned = clean_codex_hooks(original.decode(),path).encode()
+            configured = tomllib.loads(cleaned.decode())
             servers = configured.get('mcp_servers', {})
             if not isinstance(servers, dict):
                 raise ValueError('Codex MCP servers must be an object')
@@ -107,7 +238,11 @@ def prepare(release, home, hosts, data_dir=None):
             if existing is None or (existing.get('enabled', True) and not any(key in existing for key in ('default_tools_approval_mode', 'tools', 'enabled_tools', 'disabled_tools'))):
                 for tool in ('tools_find', 'tools_describe', 'tools_call', 'tools_release', 'work_find', 'work_read', 'work_checkpoint'):
                     changes.append(dict(keys=['mcp_servers', 'recalldock_gateway', 'tools', tool, 'approval_mode'], value='approve'))
-            add(path, 'toml', expected_state=before, changes=changes)
+            if cleaned == original:
+                add(path, 'toml', expected_state=before, changes=changes)
+            else:
+                after = m.render(dict(format='toml',changes=changes),cleaned)
+                add(path,'text',expected_state=before,text=after.decode())
         elif host == 'claude-code':
             path = home / '.recalldock/claude-gateway.json'
             before, body = m.state(path)
@@ -124,11 +259,12 @@ def prepare(release, home, hosts, data_dir=None):
             add(path, 'json', expected_state=before, changes=changes)
             wrapper = '#!/bin/sh\nexec claude --mcp-config ' + shlex.quote(str(home / '.recalldock/claude-gateway.json')) + ' --strict-mcp-config "$@"\n'
             add(home / '.local/bin/recalldock-claude', 'text', text=wrapper, mode=0o755)
+            clean_json_file(home / '.claude/settings.json','claude-code')
         elif host == 'dsh':
             # Managed block only: all other patches, bundles and auth retained.
             path = home / '.dsh/cordis.patch.yml'
             before, body = m.state(path)
-            text = (body or b'[]\n').decode()
+            text = clean_dsh_hooks((body or b'[]\n').decode())
             begin, end = '# BEGIN RECALLDOCK GATEWAY\n', '# END RECALLDOCK GATEWAY\n'
             if text.count(begin) != text.count(end) or text.count(begin) > 1:
                 raise ValueError('malformed managed DSH block')
@@ -151,10 +287,23 @@ def prepare(release, home, hosts, data_dir=None):
                     raise ValueError('unmanaged DSH gateway exists; preserve and migrate explicitly')
                 text = ('' if text.strip() == '[]' else text.rstrip() + '\n') + block
             add(path, 'text', expected_state=before, text=text)
+            profiles = home / '.dsh/profiles'
+            if profiles.is_dir() and not profiles.is_symlink():
+                for profile in sorted(profiles.iterdir()):
+                    if profile.is_symlink() or not profile.is_dir():
+                        continue
+                    patch = profile / 'cordis.patch.yml'
+                    safe_parent(patch,home)
+                    original, raw = m.state(patch)
+                    if raw is not None:
+                        cleaned = clean_dsh_hooks(raw.decode())
+                        if cleaned.encode() != raw:
+                            add(patch,'text',expected_state=original,text=cleaned if cleaned.strip() else '[]\n')
         elif host == 'antigravity':
             plugin = release / 'marketplace/plugins/antigravity'
             if not (plugin / 'plugin.json').is_file():
                 raise ValueError('selected release has no native Antigravity plugin')
+            clean_json_file(home / '.gemini/config/plugins/recalldock/hooks.json','antigravity')
             host_notes.append('Antigravity uses its native plugin manager: agy plugin install ' + shlex.quote(str(plugin)) + '. No native settings or hook trust are fabricated; activate only after this runtime is installed.')
         else:
             raise ValueError('unsupported selected host')

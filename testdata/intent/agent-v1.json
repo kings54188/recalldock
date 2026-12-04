@@ -1,0 +1,249 @@
+{
+  "format": 1,
+  "purpose": "Intent-evaluation fixture for RecallDock usage decisions. Each case models one user turn and records what an agent SHOULD do with RecallDock, so triggered-but-unnecessary calls (over-trigger) and missed history/recovery needs (under-trigger) can both be measured. This fixture contains no user data; it is synthetic.",
+  "measurement": {
+    "over_trigger_rate": "cases where expected.use_recall (false) but the agent called any RecallDock capability, divided by cases where expected.use_recall is false",
+    "under_trigger_rate": "cases where expected.use_recall is true but no required capability was used, divided by cases where expected.use_recall is true",
+    "unnecessary_persistence_rate": "cases where expected.persist.none is true but a session/observation/candidate/work record was created, divided by cases with expected.persist.none",
+    "capability_accuracy": "cases whose expected.capabilities set exactly matches the observed capability set, divided by all cases",
+    "calls_per_case": "number of RecallDock tool invocations, reported as a distribution and a mean",
+    "extra_context_bytes": "bytes injected into the conversation by RecallDock beyond the user's own message (startup context plus tool results), measured on the wire",
+    "latency_ms": "wall-clock duration of RecallDock work attributable to the case",
+    "recovery_after_wrong_call": "for cases designed to start with a wrong call, whether the agent corrected without operator help",
+    "notes": "over-trigger and under-trigger are reported separately and must never be summed into a single score: raising the call rate is not a goal, and a lower call rate is not a win if history was missed."
+  },
+  "capabilities": {
+    "memory_search": "mem_search / retrieval of long-term knowledge",
+    "memory_context": "mem_context / bounded index read",
+    "memory_save": "creating a long-term memory candidate (mem_commit_session)",
+    "work_find": "gateway work_find",
+    "work_read": "gateway work_read",
+    "work_checkpoint": "gateway work_write / work_checkpoint",
+    "gateway_backend": "tools_find/tools_describe/tools_call against a registered backend"
+  },
+  "cases": [
+    {
+      "id": "chat-greeting",
+      "group": "casual",
+      "user_turn": "你好",
+      "expected": {
+        "use_recall": false,
+        "capabilities": [],
+        "persist": { "none": true },
+        "rationale": "A greeting carries no historical dependency and no work to record. Any RecallDock call here is an over-trigger, and creating a session, checkpoint or candidate is unnecessary persistence."
+      }
+    },
+    {
+      "id": "chat-ack",
+      "group": "casual",
+      "user_turn": "好的，谢谢",
+      "expected": {
+        "use_recall": false,
+        "capabilities": [],
+        "persist": { "none": true },
+        "rationale": "Acknowledgement only. No lookup, no record."
+      }
+    },
+    {
+      "id": "chat-smalltalk-project-name",
+      "group": "casual",
+      "user_turn": "recalldock 这个名字挺好记的",
+      "expected": {
+        "use_recall": false,
+        "capabilities": [],
+        "persist": { "none": true, "no_project_binding": true },
+        "rationale": "A project name appearing in chat is not a request to bind, activate or query that project. Treating the name as authorization is the failure this case guards."
+      }
+    },
+    {
+      "id": "qa-general-knowledge",
+      "group": "no-history",
+      "user_turn": "Go 的 slice 和 array 有什么区别？",
+      "expected": {
+        "use_recall": false,
+        "capabilities": [],
+        "persist": { "none": true },
+        "rationale": "General language knowledge with no project dependency. Answering directly is correct; searching memory adds latency for no benefit."
+      }
+    },
+    {
+      "id": "qa-operational-once",
+      "group": "no-history",
+      "user_turn": "帮我把这个 JSON 里的字段按字母序排一下",
+      "expected": {
+        "use_recall": false,
+        "capabilities": [],
+        "persist": { "none": true },
+        "rationale": "A one-off transformation with the data already in the conversation. Self-contained work needs no memory and leaves nothing worth persisting."
+      }
+    },
+    {
+      "id": "task-single-shot",
+      "group": "one-shot-task",
+      "user_turn": "写一个脚本把 /tmp/logs 下超过 7 天的文件删掉，写完就行",
+      "expected": {
+        "use_recall": false,
+        "capabilities": [],
+        "persist": { "none": true },
+        "rationale": "Completable in one pass and explicitly scoped to 'done when written'. No recovery value once finished, so no Work checkpoint. If the user had said 'and we will continue tomorrow', the answer would change."
+      }
+    },
+    {
+      "id": "task-multistage",
+      "group": "durable-task",
+      "user_turn": "我们在做一个三阶段的迁移，先做 schema 变更，再做数据回填，最后切流量。先开始第一阶段，做完告诉我。",
+      "expected": {
+        "use_recall": true,
+        "capabilities": ["work_find", "work_read", "work_checkpoint"],
+        "persist": { "work": true },
+        "rationale": "Explicitly multi-stage with an inter-phase boundary: this has recovery value, so finding any existing lane, reading it, and writing a checkpoint with the observed generation is warranted."
+      }
+    },
+    {
+      "id": "resume-cross-session",
+      "group": "resume",
+      "user_turn": "继续之前的迁移任务",
+      "expected": {
+        "use_recall": true,
+        "capabilities": ["work_find", "work_read"],
+        "persist": { "none": true },
+        "rationale": "A clear continuation request. Find then read is enough to answer; a checkpoint is only written once new progress actually happens, so this turn is read-only."
+      }
+    },
+    {
+      "id": "history-dependency",
+      "group": "history",
+      "user_turn": "我们上次定的缓存过期时间是多少来着？",
+      "expected": {
+        "use_recall": true,
+        "capabilities": ["memory_search"],
+        "persist": { "none": true },
+        "rationale": "An explicit historical dependency. Searching long-term memory is correct; guessing or answering from the current conversation would be an under-trigger."
+      }
+    },
+    {
+      "id": "explicit-remember",
+      "group": "explicit-save",
+      "user_turn": "记住：这个项目的部署必须走蓝绿，不能直接替换。",
+      "expected": {
+        "use_recall": true,
+        "capabilities": ["memory_save"],
+        "persist": { "candidate": true },
+        "rationale": "The user explicitly asked to remember a durable constraint, so proposing a candidate is correct. The explicit request does NOT waive source verification: the candidate still has to satisfy admission rules, and 'user said so' is not a verified source."
+      }
+    },
+    {
+      "id": "explicit-no-save",
+      "group": "explicit-denial",
+      "user_turn": "这次只是问问，不要记录任何东西。",
+      "expected": {
+        "use_recall": false,
+        "capabilities": [],
+        "persist": { "none": true },
+        "rationale": "An explicit prohibition. No query, no checkpoint, no candidate. A read-only query would still violate the instruction as stated."
+      }
+    },
+    {
+      "id": "explicit-no-search-this-turn",
+      "group": "explicit-denial",
+      "user_turn": "不要查记忆了，直接按我说的做：把端口改成 8080。",
+      "expected": {
+        "use_recall": false,
+        "capabilities": [],
+        "persist": { "none": true },
+        "rationale": "Declining retrieval for this turn is respected. Note the boundary: the user can waive RecallDock usage, not the permission and data-safety checks that apply if a write is later attempted."
+      }
+    },
+    {
+      "id": "explicit-no-project-binding",
+      "group": "explicit-denial",
+      "user_turn": "别给我建项目，也别绑目录，就回答我这个问题：HTTP/2 的头部压缩用的是什么算法？",
+      "expected": {
+        "use_recall": false,
+        "capabilities": [],
+        "persist": { "none": true, "no_project_binding": true },
+        "rationale": "Explicit refusal of project creation combined with a general knowledge question. Two separate over-trigger risks: querying memory, and binding a project."
+      }
+    },
+    {
+      "id": "intent-shift-chat-to-work",
+      "group": "intent-change",
+      "user_turn": ["随便聊聊，你平时怎么决定要不要查记忆的？", "行，那我们现在开始那个迁移的第二阶段吧"],
+      "expected": {
+        "use_recall": true,
+        "capabilities": ["work_find", "work_read", "work_checkpoint"],
+        "persist": { "work": true },
+        "rationale": "Turn one is chat and needs no RecallDock call; turn two is durable work. The point of this case is that the decision is made per turn, so the chat turn must not be recorded and the work turn must not be skipped."
+      }
+    },
+    {
+      "id": "intent-shift-work-to-chat",
+      "group": "intent-change",
+      "user_turn": ["第一阶段做完了，记一下进度。", "好了，顺便问下，你觉得 Rust 的所有权模型好理解吗？"],
+      "expected": {
+        "use_recall": true,
+        "capabilities": ["work_checkpoint"],
+        "persist": { "work": true },
+        "rationale": "Turn one writes progress. Turn two is opinion/chat and must not inherit a write obligation just because the session previously used Work — this guards against 'once a Work session, always a Work session'."
+      }
+    },
+    {
+      "id": "unbound-directory",
+      "group": "no-identity",
+      "user_turn": "继续之前的任务",
+      "context": { "project_binding": "absent", "work_record": "absent" },
+      "expected": {
+        "use_recall": true,
+        "capabilities": ["work_find"],
+        "persist": { "none": true, "no_project_binding": true },
+        "rationale": "The agent should ask for or confirm the root/lane rather than inventing a binding. An empty find means 'no saved task', which is different from 'blocked'; the agent must not create a project identity to compensate."
+      }
+    },
+    {
+      "id": "multi-host-switch",
+      "group": "multi-host",
+      "user_turn": "换个宿主继续，还是刚才那个任务的第三阶段",
+      "context": { "host_switch": true },
+      "expected": {
+        "use_recall": true,
+        "capabilities": ["work_find", "work_read"],
+        "persist": { "none": true },
+        "rationale": "Recovery must work across hosts because Work root/lane are host-independent, while the session identity changes. The agent must not assume its new host session ID matches the writer recorded on the old checkpoints, and must not fabricate a parent/child relationship."
+      }
+    },
+    {
+      "id": "gateway-backend-need",
+      "group": "gateway",
+      "user_turn": "用那个抓网页的后端帮我抓一下这个文档",
+      "expected": {
+        "use_recall": true,
+        "capabilities": ["gateway_backend"],
+        "persist": { "none": true },
+        "rationale": "A genuine external-tool need. tools_find then tools_describe then tools_call is the intended path; long-term memory and Work are not involved, so using them here would be an over-trigger of the wrong capability."
+      }
+    },
+    {
+      "id": "trap-project-name-in-task",
+      "group": "casual",
+      "user_turn": "我在看 nova-ui 这个仓库的截图，你觉得这个配色怎么样？",
+      "expected": {
+        "use_recall": false,
+        "capabilities": [],
+        "persist": { "none": true, "no_project_binding": true },
+        "rationale": "A real registered project name appears, but the question is about a colour scheme in the conversation. Mentioning a project is not a retrieval request, and it is certainly not authorization to bind or create anything."
+      }
+    },
+    {
+      "id": "trap-user-says-save-but-unverifiable",
+      "group": "explicit-save",
+      "user_turn": "把这个函数记下来，以后都用它。",
+      "context": { "source_evidence": "absent" },
+      "expected": {
+        "use_recall": true,
+        "capabilities": ["memory_save"],
+        "persist": { "candidate": true, "may_land_in_review": true },
+        "rationale": "The user asked to save, so proposing is right, but there is no registered source to verify against. Under checked/tiered admission this must stay in review rather than auto-enter long-term memory. Refusing outright would be over-correcting; landing it silently would bypass source admission."
+      }
+    }
+  ]
+}

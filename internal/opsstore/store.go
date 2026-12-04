@@ -21,13 +21,17 @@ import (
 )
 
 type Store struct {
-	db              *sql.DB
-	dir             string
-	ID              string
-	hasWriterColumn bool
-	ownsDB          bool
-	writer          *Writer
+	db                             *sql.DB
+	dir                            string
+	ID                             string
+	hasWriterColumn                bool
+	hasDeterministicSnapshotsTable bool
+	ownsDB                         bool
+	writer                         *Writer
 }
+
+// DataDirectory is the directory of this operations store.
+func (s *Store) DataDirectory() string { return s.dir }
 
 const schema = `
 CREATE TABLE IF NOT EXISTS ops_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -62,9 +66,13 @@ CREATE TABLE IF NOT EXISTS tool_catalog (
 CREATE TABLE IF NOT EXISTS host_sessions (
  id TEXT PRIMARY KEY, host TEXT NOT NULL, root TEXT NOT NULL, identity TEXT NOT NULL,
  started_at TEXT NOT NULL, ended_at TEXT
-);`
+);` + deterministicSnapshotsDDL
 
 func Open(dir string, write bool) (*Store, error) {
+	return OpenWithBusyTimeout(dir, write, 5*time.Second)
+}
+
+func OpenWithBusyTimeout(dir string, write bool, busyTimeout time.Duration) (*Store, error) {
 	if !filepath.IsAbs(dir) {
 		return nil, errors.New("operations data directory must be absolute")
 	}
@@ -95,7 +103,7 @@ func Open(dir string, write bool) (*Store, error) {
 	if write {
 		mode = "rw"
 	}
-	uri := sqliteFileURI(path, "mode="+mode+"&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate")
+	uri := sqliteFileURI(path, fmt.Sprintf("mode=%s&_pragma=busy_timeout(%d)&_pragma=foreign_keys(1)&_txlock=immediate", mode, busyTimeout.Milliseconds()))
 	db, err := sql.Open("sqlite", uri)
 	if err != nil {
 		return nil, err
@@ -140,6 +148,9 @@ func Open(dir string, write bool) (*Store, error) {
 		if err := migrateWriterSchema(tx); err != nil {
 			return nil, err
 		}
+		if err := ensureDeterministicSnapshotsSchema(tx); err != nil {
+			return nil, err
+		}
 		if err := tx.Commit(); err != nil {
 			return nil, err
 		}
@@ -167,6 +178,11 @@ func (s *Store) verify() error {
 	if version == "2" && !s.hasWriterColumn {
 		return errors.New("operations writer schema is incomplete")
 	}
+	var snapTables int
+	if err := s.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='deterministic_snapshots'").Scan(&snapTables); err != nil {
+		return err
+	}
+	s.hasDeterministicSnapshotsTable = snapTables != 0
 	return nil
 }
 
@@ -393,10 +409,14 @@ func (s *Store) createWorkspace(tx *sql.Tx, root, identity string) (string, *wor
 }
 
 func (s *Store) Save(root, lane string, expected int64, cp Checkpoint) (Snapshot, error) {
-	return s.save(root, lane, expected, expected+1, cp)
+	return s.SaveContext(context.Background(), root, lane, expected, cp)
 }
 
-func (s *Store) save(root, lane string, expected, generation int64, cp Checkpoint) (snapshot Snapshot, resultErr error) {
+func (s *Store) SaveContext(ctx context.Context, root, lane string, expected int64, cp Checkpoint) (Snapshot, error) {
+	return s.save(ctx, root, lane, expected, expected+1, cp)
+}
+
+func (s *Store) save(ctx context.Context, root, lane string, expected, generation int64, cp Checkpoint) (snapshot Snapshot, resultErr error) {
 	if expected < 0 || generation <= expected {
 		return Snapshot{}, ErrGeneration
 	}
@@ -410,12 +430,14 @@ func (s *Store) save(root, lane string, expected, generation int64, cp Checkpoin
 	if err := s.validateCheckpoint(root, lane, cp); err != nil {
 		return Snapshot{}, err
 	}
-	conn, err := s.db.Conn(context.Background())
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return Snapshot{}, err
 	}
 	defer conn.Close()
-	tx, err := conn.BeginTx(context.Background(), nil)
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -527,22 +549,102 @@ func (s *Store) readSnapshot(q queryer, workspace, root, lane string, generation
 }
 
 func (s *Store) Read(root, lane string, generation int64) (Snapshot, error) {
-	if !namePattern.MatchString(lane) || generation < 0 {
-		return Snapshot{}, ErrNotFound
+	return s.ReadContext(context.Background(), root, lane, generation)
+}
+
+type contextQueryer struct {
+	ctx context.Context
+	db  *sql.DB
+}
+
+func (q contextQueryer) QueryRow(query string, args ...any) *sql.Row {
+	return q.db.QueryRowContext(q.ctx, query, args...)
+}
+
+func (s *Store) ReadContext(ctx context.Context, root, lane string, generation int64) (Snapshot, error) {
+	return s.ReadWithOptions(ctx, root, lane, generation, ReadOptions{})
+}
+
+// ReadWithOptions reads the selected task checkpoint and, when reading the
+// latest generation (0), falls back to or attaches a newer deterministic
+// safety-net snapshot while honoring opts.ExcludeSlotKey.
+func (s *Store) ReadWithOptions(ctx context.Context, root, lane string, generation int64, opts ReadOptions) (Snapshot, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !namePattern.MatchString(lane) {
+		return Snapshot{}, ErrInvalidLane
+	}
+	if generation < 0 {
+		return Snapshot{}, errors.New("generation must be 0 (latest) or a positive generation")
 	}
 	root, identity, err := canonicalRoot(root)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	workspace, err := s.workspace(s.db, root, identity)
+	excludeSlotKey := strings.TrimSpace(opts.ExcludeSlotKey)
+	q := contextQueryer{ctx, s.db}
+	workspace, err := s.workspace(q, root, identity)
+	if errors.Is(err, ErrNotFound) && generation == 0 {
+		ds, dsErr := s.queryDeterministicSnapshot(q, "", root, lane, excludeSlotKey)
+		if dsErr != nil {
+			return Snapshot{}, dsErr
+		}
+		if ds != nil {
+			return snapshotFromDeterministic(root, lane, ds), nil
+		}
+		return Snapshot{}, ErrNotFound
+	}
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return s.readSnapshot(s.db, workspace, root, lane, generation)
+	snap, err := s.readSnapshot(q, workspace, root, lane, generation)
+	if generation != 0 {
+		return snap, err
+	}
+	if errors.Is(err, ErrNotFound) {
+		ds, dsErr := s.queryDeterministicSnapshot(q, workspace, root, lane, excludeSlotKey)
+		if dsErr != nil {
+			return Snapshot{}, dsErr
+		}
+		if ds != nil {
+			return snapshotFromDeterministic(root, lane, ds), nil
+		}
+		return Snapshot{}, ErrNotFound
+	}
+	if err != nil {
+		return Snapshot{}, err
+	}
+	// Formal checkpoint exists: if a deterministic safety-net snapshot is newer
+	// than the formal checkpoint (formal checkpoint is stale), attach it without
+	// mutating or overwriting the formal checkpoint fields.
+	if ds, dsErr := s.queryDeterministicSnapshot(q, workspace, root, lane, excludeSlotKey); dsErr == nil && ds != nil {
+		if isTimestampNewer(ds.CapturedAt, snap.UpdatedAt) {
+			clone := *ds
+			clone.StaleFormal = true
+			snap.DeterministicSnapshot = &clone
+		}
+	}
+	return snap, nil
 }
 
 func (s *Store) Append(root, lane string, expected int64, event Event, patch Patch) (Snapshot, error) {
-	if !namePattern.MatchString(lane) || expected < 1 || expected == 9223372036854775807 {
+	return s.AppendContext(context.Background(), root, lane, expected, event, patch)
+}
+
+func (s *Store) AppendContext(ctx context.Context, root, lane string, expected int64, event Event, patch Patch) (Snapshot, error) {
+	if !namePattern.MatchString(lane) {
+		return Snapshot{}, ErrInvalidLane
+	}
+	// An event appends to an existing lane, so it needs a real expected
+	// generation. This used to return ErrGeneration, whose message says
+	// "generation mismatch; reread before retry" with no expected/current values —
+	// so a caller passing expected=0 was told to reread a lane that may not even
+	// exist, and would loop. It is an argument error, not a CAS conflict.
+	if expected < 1 {
+		return Snapshot{}, errors.New("events require expected >= 1: append to an existing lane; use checkpoint with expected=0 to create one")
+	}
+	if expected == 9223372036854775807 {
 		return Snapshot{}, ErrGeneration
 	}
 	if err := validateEvent(event); err != nil {
@@ -552,7 +654,9 @@ func (s *Store) Append(root, lane string, expected int64, event Event, patch Pat
 	if err != nil {
 		return Snapshot{}, err
 	}
-	tx, err := s.db.Begin()
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -740,8 +844,11 @@ func taskCursor(task Task, order string) string {
 
 func (s *Store) History(root, lane string, before int64, limit int) (TaskPage, error) {
 	page := TaskPage{Tasks: []Task{}}
-	if !namePattern.MatchString(lane) || before < 0 {
-		return page, ErrNotFound
+	if !namePattern.MatchString(lane) {
+		return page, ErrInvalidLane
+	}
+	if before < 0 {
+		return page, errors.New("before must be 0 (latest) or a positive generation")
 	}
 	if limit < 0 || limit > 20 {
 		return page, errors.New("limit must be 1..20")
@@ -751,11 +858,20 @@ func (s *Store) History(root, lane string, before int64, limit int) (TaskPage, e
 		return page, err
 	}
 	workspace, err := s.workspace(s.db, root, identity)
+	if errors.Is(err, ErrNotFound) {
+		if snaps, snapErr := s.listRecentDeterministicSnapshots(context.Background(), "", root, maxHistoryDeterministicSnapshots); snapErr == nil && len(snaps) > 0 {
+			page.DeterministicSnapshots = snaps
+			return page, nil
+		}
+		return page, ErrNotFound
+	}
 	if err != nil {
 		return page, err
 	}
 	rows, err := s.db.Query(`WITH matched AS (
-	 SELECT id AS checkpoint_id,lane,generation,goal,status,needs_check,created_at AS updated_at,`+s.writerSQL("")+` AS writer FROM checkpoints
+	 SELECT id AS checkpoint_id,lane,generation,goal,status,needs_check,created_at AS updated_at,`+s.writerSQL("")+` AS writer,
+	  EXISTS(SELECT 1 FROM events e WHERE e.workspace=checkpoints.workspace AND e.lane=checkpoints.lane AND e.generation=checkpoints.generation) AS has_event
+	 FROM checkpoints
 	 WHERE workspace=? AND lane=?), selected AS (
 	 SELECT * FROM matched WHERE (?=0 OR generation<?) ORDER BY generation DESC LIMIT ?)
 	 SELECT selected.*,total FROM (SELECT count(*) AS total FROM matched) LEFT JOIN selected ON 1=1 ORDER BY generation DESC`, workspace, lane, before, before, pageLimit(limit)+1)
@@ -763,17 +879,25 @@ func (s *Store) History(root, lane string, before int64, limit int) (TaskPage, e
 		return page, err
 	}
 	defer rows.Close()
-	page, err = scanTaskPage(rows, root, page)
+	page, err = scanHistoryPage(rows, root, page)
 	if err != nil {
 		return page, err
 	}
+	snaps, snapErr := s.listRecentDeterministicSnapshots(context.Background(), workspace, root, maxHistoryDeterministicSnapshots)
 	if page.Total == 0 {
+		if snapErr == nil && len(snaps) > 0 {
+			page.DeterministicSnapshots = snaps
+			return page, nil
+		}
 		return page, ErrNotFound
 	}
 	if len(page.Tasks) > pageLimit(limit) {
 		page.Tasks = page.Tasks[:pageLimit(limit)]
 		page.HasMore = true
 		page.Before = page.Tasks[len(page.Tasks)-1].Generation
+	}
+	if snapErr == nil && len(snaps) > 0 {
+		page.DeterministicSnapshots = snaps
 	}
 	return page, nil
 }
@@ -797,6 +921,28 @@ func scanTaskPage(rows *sql.Rows, root string, page TaskPage) (TaskPage, error) 
 	return page, rows.Err()
 }
 
+// scanHistoryPage reads a History page, which carries the extra has_event
+// column. It is separate from scanTaskPage because Find has no events join and
+// the two column sets must stay aligned.
+func scanHistoryPage(rows *sql.Rows, root string, page TaskPage) (TaskPage, error) {
+	for rows.Next() {
+		var id, generation sql.NullInt64
+		var lane, goal, status, updatedAt, writerBody sql.NullString
+		var needsCheck, hasEvent sql.NullBool
+		if err := rows.Scan(&id, &lane, &generation, &goal, &status, &needsCheck, &updatedAt, &writerBody, &hasEvent, &page.Total); err != nil {
+			return page, err
+		}
+		if id.Valid {
+			writer, err := decodeWriter(writerBody)
+			if err != nil {
+				return page, err
+			}
+			page.Tasks = append(page.Tasks, Task{Root: root, ID: id.Int64, Lane: lane.String, Generation: generation.Int64, Goal: clip(goal.String, 200), Status: status.String, NeedsCheck: needsCheck.Bool, HasEvent: hasEvent.Bool, UpdatedAt: updatedAt.String, Writer: writer})
+		}
+	}
+	return page, rows.Err()
+}
+
 func (s *Store) Event(root, lane string, generation int64) (json.RawMessage, error) {
 	snap, err := s.Read(root, lane, generation)
 	if err != nil {
@@ -805,7 +951,10 @@ func (s *Store) Event(root, lane string, generation int64) (json.RawMessage, err
 	var body string
 	err = s.db.QueryRow(`SELECT e.body FROM events e JOIN workspaces w ON w.id=e.workspace WHERE w.root=? AND e.lane=? AND e.generation=?`, snap.Root, lane, snap.Generation).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
+		// The generation exists (Read succeeded) but carries no event. Reporting
+		// ErrNotFound here told a caller its lane was wrong when the lane was
+		// fine, which is what drove blind generation probing.
+		return nil, ErrNoEventAtGeneration
 	}
 	return json.RawMessage(body), err
 }

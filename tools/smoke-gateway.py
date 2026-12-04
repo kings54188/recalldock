@@ -182,9 +182,9 @@ def main():
             cli('gateway', 'grant', '--server', 'test', '--tool', 'echo', '--root', root, '--read-only')
             r = rpc.tool('tools_call', call, progress='host-token')
             assert not r.get('isError'), r
-            # Model-only hosts discard _meta. Use the visible control block for
-            # reuse/release and merely check metadata compatibility separately.
-            control = json.loads(r['content'][-1]['text'])['recalldock_gateway']
+            # Hosts that hide _meta can look up their own lease separately.
+            lookup = rpc.tool('tools_describe', dict(server='test', lease_root=str(root)))
+            control = json.loads(lookup['content'][0]['text'])['data']
             lease = control['lease']
             assert control['idle_ttl_seconds'] == 300 and r['_meta']['recalldock_lease'] == lease
             rpc.tool('tools_find', {})
@@ -200,7 +200,8 @@ def main():
             record = json.loads(rpc.tool('tools_describe', dict(server='test', tool='image'))['content'][0]['text'])['data']
             r = rpc.tool('tools_call', dict(call, tool='image', expected_schema_hash=record['schema_hash']))
             assert r['isError'] and r['content'][0]['type'] == 'image' and r['structuredContent']['synthetic']
-            lease = json.loads(r['content'][-1]['text'])['recalldock_gateway']['lease']
+            assert len(r['content']) == 1
+            lease = r['_meta']['recalldock_lease']
             assert not rpc.tool('tools_release', dict(lease=lease)).get('isError')
             cli('gateway', 'disable', '--server', 'test')
             assert rpc.tool('tools_call', call).get('isError')

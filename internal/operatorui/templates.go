@@ -197,6 +197,7 @@ footer.site .spacer{flex:1}
     <a href="/similar"{{if or (eq .Page "similar") (eq .Page "refine") (eq .Page "refineresult")}} aria-current="page"{{end}}><span class="ico">⧉</span>相似</a>
     <a href="/candidates"{{if eq .Page "candidates"}} aria-current="page"{{end}}><span class="ico">✓</span>候选{{if gt .Pending 0}}<span class="count">{{.Pending}}</span>{{end}}</a>
     <a href="/projects"{{if eq .Page "projects"}} aria-current="page"{{end}}><span class="ico">▤</span>项目</a>
+    <a href="/guards"{{if eq .Page "guards"}} aria-current="page"{{end}}><span class="ico">🛡</span>守护</a>
     <a href="/doctor"{{if eq .Page "doctor"}} aria-current="page"{{end}}><span class="ico">✚</span>诊断</a>
     <a href="/backups"{{if eq .Page "backups"}} aria-current="page"{{end}}><span class="ico">⛁</span>备份</a>
     <a href="/conflicts"{{if eq .Page "conflicts"}} aria-current="page"{{end}}><span class="ico">⚠</span>冲突</a>
@@ -220,6 +221,7 @@ footer.site .spacer{flex:1}
 {{if eq .Page "candidates"}}{{template "candidates" .}}{{end}}
 {{if eq .Page "batchresult"}}{{template "batchresult" .}}{{end}}
 {{if eq .Page "projects"}}{{template "projects" .}}{{end}}
+{{if eq .Page "guards"}}{{template "guards" .}}{{end}}
 {{if eq .Page "doctor"}}{{template "doctor" .}}{{end}}
 {{if eq .Page "backups"}}{{template "backups" .}}{{end}}
 {{if eq .Page "conflicts"}}{{template "conflicts" .}}{{end}}
@@ -683,5 +685,250 @@ footer.site .spacer{flex:1}
 </tbody></table>
 </div>
 {{if and (not .DoctorAll) (not .DoctorShowAll)}}<p class="muted" style="margin-top:12px">已隐藏 {{.Doctor.Summary.OK}} 项通过的检查。</p>{{end}}
+<div class="actions"><a class="btn ghost small" href="/guards">查看与配置运行时守护（RABM / Continuity / Privacy） →</a></div>
+{{end}}
+
+{{define "guards"}}
+<div class="pagehead">
+  <div class="grow">
+    <h1>运行时守护与开关</h1>
+    <p class="sub">极简本地融合配置（<span class="mono">{{.Guards.ConfigPath}}</span>，0600 原子写入，禁止 AI 工具篡改；页面绝不保存或回显任何敏感明文）。优先级：<strong>环境变量应急总闸 &gt; 单项目覆盖 &gt; 单宿主覆盖 &gt; 全局默认</strong>。</p>
+  </div>
+  {{if not .ReadOnly}}
+  <div class="actions" style="margin:0">
+    <form method="post" action="/guards/toggle" class="inline">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      {{if .Guards.FileCfg.Guards.Enabled}}
+      <input type="hidden" name="enabled" value="0">
+      <button type="submit" class="quiet small">一键总闸：关闭全部守护</button>
+      {{else}}
+      <input type="hidden" name="enabled" value="1">
+      <button type="submit" class="small">一键总闸：开启守护</button>
+      {{end}}
+    </form>
+    <form method="post" action="/guards/reset" class="inline">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit" class="ghost small">恢复默认</button>
+    </form>
+  </div>
+  {{end}}
+</div>
+
+{{if .Guards.ConfigLoadError}}<div class="error">配置文件解析警告：{{.Guards.ConfigLoadError}}（已自动回退至安全默认配置）</div>{{end}}
+{{if .Guards.EnvOverrideActive}}<div class="notice">检测到临时环境变量（如 <code>RECALLDOCK_GUARDS</code>）正在覆盖文件配置；当前实际生效状态以环境变量为准。</div>{{end}}
+
+<div class="status-hero{{if not .Guards.MasterEnabled}} warn{{end}}">
+  <div>
+    <div class="k faint" style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:700">全局总闸状态</div>
+    <div class="big">{{if .Guards.MasterEnabled}}已启用 <span class="badge ok">ON</span>{{else}}已关闭（零开销短路） <span class="badge warn">OFF</span>{{end}}</div>
+  </div>
+  <div class="counts">
+    <span>来源：{{.Guards.MasterSource}}</span>
+    <span>核心底线（项目隔离 / tiered-v4 / Work CAS / strict 授权）始终开启</span>
+  </div>
+</div>
+
+<h2>配置意图（ON/OFF）与宿主钩子实际挂载状态</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th>宿主 / 切面</th><th>配置意图</th><th>候选执行范围</th><th>宿主钩子实际挂载状态</th><th>说明</th></tr></thead>
+<tbody>
+{{range .Guards.HostMounts}}
+<tr>
+  <td class="mono"><strong>{{.Host}}</strong></td>
+  <td>{{if .ConfigIntentOn}}<span class="badge ok">ON</span>{{else}}<span class="badge">OFF</span>{{end}}</td>
+  <td class="mono">{{.EffectiveSummary}}</td>
+  <td>
+    {{if eq (printf "%s" .MountState) "MOUNTED_FULL_HOOKS"}}<span class="badge ok">{{.MountState}}</span>
+    {{else if eq (printf "%s" .MountState) "MOUNTED_GATEWAY_OR_SESSION_ONLY"}}<span class="badge warn">{{.MountState}}</span>
+    {{else}}<span class="badge">{{.MountState}}</span>{{end}}
+  </td>
+  <td class="muted">{{.MountDetail}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+</div>
+
+<h2>全局单模块开关</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th>模块</th><th>文件配置</th><th>职责与故障隔离策略</th>{{if not .ReadOnly}}<th>切换</th>{{end}}</tr></thead>
+<tbody>
+<tr>
+  <td><strong>RABM 行为护栏</strong></td>
+  <td class="mono">{{if .Guards.FileCfg.Guards.Modules.RABM.Enabled}}{{.Guards.FileCfg.Guards.Modules.RABM.Mode}}{{else}}off{{end}}</td>
+  <td class="muted">实时干预暂停。observe 仅在 doctor 中核对模型。</td>
+  {{if not .ReadOnly}}<td>
+    <form method="post" action="/guards/module" class="inline">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="module" value="rabm">
+      <select name="value" style="width:130px">
+        <option value="observe"{{if .Guards.FileCfg.Guards.Modules.RABM.Enabled}} selected{{end}}>observe</option>
+        <option value="off"{{if not .Guards.FileCfg.Guards.Modules.RABM.Enabled}} selected{{end}}>off</option>
+      </select>
+      <button type="submit" class="ghost small">应用</button>
+    </form>
+  </td>{{end}}
+</tr>
+<tr>
+  <td><strong>Continuity 续接护栏</strong></td>
+  <td class="mono">{{if .Guards.FileCfg.Guards.Modules.Continuity.Enabled}}{{.Guards.FileCfg.Guards.Modules.Continuity.Mode}}{{else}}off{{end}}</td>
+  <td class="muted">Gateway 调用显式传入 work_lane 后记录副作用意图；按 root 和 lane 对账。</td>
+  {{if not .ReadOnly}}<td>
+    <form method="post" action="/guards/module" class="inline">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="module" value="continuity">
+      <select name="value" style="width:130px">
+        <option value="strict"{{if and .Guards.FileCfg.Guards.Modules.Continuity.Enabled (eq .Guards.FileCfg.Guards.Modules.Continuity.Mode "strict")}} selected{{end}}>strict</option>
+        <option value="on"{{if and .Guards.FileCfg.Guards.Modules.Continuity.Enabled (eq .Guards.FileCfg.Guards.Modules.Continuity.Mode "on")}} selected{{end}}>on</option>
+        <option value="off"{{if not .Guards.FileCfg.Guards.Modules.Continuity.Enabled}} selected{{end}}>off</option>
+      </select>
+      <button type="submit" class="ghost small">应用</button>
+    </form>
+  </td>{{end}}
+</tr>
+<tr>
+  <td><strong>Privacy 隐私护栏</strong></td>
+  <td class="mono">{{if .Guards.FileCfg.Guards.Modules.Privacy.Enabled}}{{.Guards.FileCfg.Guards.Modules.Privacy.Mode}}{{else}}off{{end}}</td>
+  <td class="muted">Gateway 仅检查高置信凭证和明确的受保护路径。warn 走 stderr，strict 拒绝整次调用或结果。</td>
+  {{if not .ReadOnly}}<td>
+    <form method="post" action="/guards/module" class="inline">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="module" value="privacy">
+      <select name="value" style="width:130px">
+        <option value="warn"{{if and .Guards.FileCfg.Guards.Modules.Privacy.Enabled (eq .Guards.FileCfg.Guards.Modules.Privacy.Mode "warn")}} selected{{end}}>warn</option>
+        <option value="strict"{{if and .Guards.FileCfg.Guards.Modules.Privacy.Enabled (or (eq .Guards.FileCfg.Guards.Modules.Privacy.Mode "strict") (eq .Guards.FileCfg.Guards.Modules.Privacy.Mode "redact"))}} selected{{end}}>strict</option>
+        <option value="off"{{if not .Guards.FileCfg.Guards.Modules.Privacy.Enabled}} selected{{end}}>off</option>
+      </select>
+      <button type="submit" class="ghost small">应用</button>
+    </form>
+  </td>{{end}}
+</tr>
+<tr>
+  <td><strong>Task Verifier (N2)</strong></td>
+  <td class="mono">{{if .Guards.FileCfg.Guards.Modules.Verifier.Enabled}}on{{else}}off{{end}}</td>
+  <td class="muted">在 work_checkpoint(completed) 核对未确认副作用和操作者契约。</td>
+  {{if not .ReadOnly}}<td>
+    <form method="post" action="/guards/module" class="inline">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="module" value="verifier">
+      <select name="value" style="width:130px">
+        <option value="on"{{if .Guards.FileCfg.Guards.Modules.Verifier.Enabled}} selected{{end}}>on</option>
+        <option value="off"{{if not .Guards.FileCfg.Guards.Modules.Verifier.Enabled}} selected{{end}}>off</option>
+      </select>
+      <button type="submit" class="ghost small">应用</button>
+    </form>
+  </td>{{end}}
+</tr>
+<tr>
+  <td><strong>Safe Retry (N3)</strong></td>
+  <td class="mono">{{if .Guards.FileCfg.Guards.Modules.Retry.Enabled}}on{{else}}off{{end}}</td>
+  <td class="muted">仅有界重试明确的启动传输故障；保留工具结果未知状态。</td>
+  {{if not .ReadOnly}}<td>
+    <form method="post" action="/guards/module" class="inline">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="module" value="retry">
+      <select name="value" style="width:130px">
+        <option value="on"{{if .Guards.FileCfg.Guards.Modules.Retry.Enabled}} selected{{end}}>on</option>
+        <option value="off"{{if not .Guards.FileCfg.Guards.Modules.Retry.Enabled}} selected{{end}}>off</option>
+      </select>
+      <button type="submit" class="ghost small">应用</button>
+    </form>
+  </td>{{end}}
+</tr>
+</tbody>
+</table>
+</div>
+
+<h2>单宿主覆盖策略</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th>宿主</th><th>RABM 覆盖</th><th>Continuity 覆盖</th><th>Privacy 覆盖</th>{{if not .ReadOnly}}<th>保存</th>{{end}}</tr></thead>
+<tbody>
+{{range .Guards.HostRows}}
+<tr>
+  <td class="mono"><strong>{{.Host}}</strong></td>
+  {{if $.ReadOnly}}
+  <td class="mono">{{if .RABM}}{{.RABM}}{{else}}继承全局{{end}}</td>
+  <td class="mono">{{if .Continuity}}{{.Continuity}}{{else}}继承全局{{end}}</td>
+  <td class="mono">{{if .Privacy}}{{.Privacy}}{{else}}继承全局{{end}}</td>
+  {{else}}
+  <td colspan="4">
+    <form method="post" action="/guards/host" class="inline">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <input type="hidden" name="host" value="{{.Host}}">
+      <label class="muted" style="font-size:12px">RABM</label>
+      <select name="rabm" style="width:125px">
+        <option value=""{{if eq .RABM ""}} selected{{end}}>继承全局</option>
+        <option value="adaptive"{{if eq .RABM "adaptive"}} selected{{end}}>adaptive（旧配置）</option>
+        <option value="nudge"{{if eq .RABM "nudge"}} selected{{end}}>nudge（旧配置）</option>
+        <option value="shadow"{{if eq .RABM "shadow"}} selected{{end}}>shadow</option>
+        <option value="off"{{if eq .RABM "off"}} selected{{end}}>off</option>
+      </select>
+      <label class="muted" style="font-size:12px">Continuity</label>
+      <select name="continuity" style="width:125px">
+        <option value=""{{if eq .Continuity ""}} selected{{end}}>继承全局</option>
+        <option value="strict"{{if eq .Continuity "strict"}} selected{{end}}>strict</option>
+        <option value="on"{{if eq .Continuity "on"}} selected{{end}}>on</option>
+        <option value="off"{{if eq .Continuity "off"}} selected{{end}}>off</option>
+      </select>
+      <label class="muted" style="font-size:12px">Privacy</label>
+      <select name="privacy" style="width:125px">
+        <option value=""{{if eq .Privacy ""}} selected{{end}}>继承全局</option>
+        <option value="warn"{{if eq .Privacy "warn"}} selected{{end}}>warn</option>
+        <option value="redact"{{if eq .Privacy "redact"}} selected{{end}}>redact（按 strict 执行）</option>
+        <option value="strict"{{if eq .Privacy "strict"}} selected{{end}}>strict</option>
+        <option value="off"{{if eq .Privacy "off"}} selected{{end}}>off</option>
+      </select>
+      <button type="submit" class="ghost small">更新 {{.Host}}</button>
+    </form>
+  </td>
+  {{end}}
+</tr>
+{{end}}
+</tbody>
+</table>
+</div>
+
+<h2>Privacy 测试夹具与前缀白名单<span class="after">统一 ToSlash 与大小写归一化</span></h2>
+<div class="card" style="margin-bottom:20px">
+  <div class="k">路径模式（Paths）</div>
+  <div class="meta" style="margin:8px 0 12px">
+    {{range .Guards.FileCfg.Guards.PrivacyAllowlist.Paths}}
+    <span class="badge mono">{{.}}
+      {{if not $.ReadOnly}}
+      <form method="post" action="/guards/allowlist" class="inline" style="margin-left:4px">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="remove_path"><input type="hidden" name="value" value="{{.}}">
+        <button type="submit" class="quiet small" style="padding:0 5px;font-size:11px">×</button>
+      </form>
+      {{end}}
+    </span>
+    {{else}}<span class="muted">无路径白名单</span>{{end}}
+  </div>
+  {{if not .ReadOnly}}
+  <form method="post" action="/guards/allowlist" class="inline" style="margin-bottom:14px">
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="add_path">
+    <input type="text" name="value" placeholder="例如：testdata/** 或 **/*_test.go" style="width:280px" required>
+    <button type="submit" class="ghost small">添加路径白名单</button>
+  </form>
+  {{end}}
+
+  <div class="k" style="margin-top:8px">合成前缀（Prefixes）</div>
+  <div class="meta" style="margin:8px 0 12px">
+    {{range .Guards.FileCfg.Guards.PrivacyAllowlist.Prefixes}}
+    <span class="badge mono">{{.}}
+      {{if not $.ReadOnly}}
+      <form method="post" action="/guards/allowlist" class="inline" style="margin-left:4px">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="remove_prefix"><input type="hidden" name="value" value="{{.}}">
+        <button type="submit" class="quiet small" style="padding:0 5px;font-size:11px">×</button>
+      </form>
+      {{end}}
+    </span>
+    {{else}}<span class="muted">无前缀白名单</span>{{end}}
+  </div>
+  {{if not .ReadOnly}}
+  <form method="post" action="/guards/allowlist" class="inline">
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="add_prefix">
+    <input type="text" name="value" placeholder="例如：sk-test- 或 example_" style="width:280px" required>
+    <button type="submit" class="ghost small">添加前缀白名单</button>
+  </form>
+  {{end}}
+</div>
 {{end}}
 `

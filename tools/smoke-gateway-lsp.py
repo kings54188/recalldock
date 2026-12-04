@@ -108,11 +108,12 @@ def main():
             cli('grant', '--server', args.server, '--tool', 'lsp_hover', '--root', args.root,
                 '--session', session, '--arguments', parameters, '--expires', expiry)
             result = rpc.tool('tools_call', call)
-            control = json.loads(result['content'][-1]['text'])['recalldock_gateway']
+            lookup = rpc.tool('tools_describe', dict(server=args.server, lease_root=call['root']))
+            control = json.loads(lookup['content'][0]['text'])['data']
             lease = control['lease']
             owned = children(rpc.p.pid)
             assert owned, 'no real backend process'
-            text = '\n'.join(c.get('text', '') for c in result['content'][:-1])
+            text = '\n'.join(c.get('text', '') for c in result['content'])
             if args.expected_error:
                 assert args.expected_error in text, 'expected backend failure not reproduced'
                 report['expected_failure_reproduced'] = args.expected_error
@@ -120,7 +121,7 @@ def main():
                 assert not result.get('isError') and 'func NewPool(registryPath string, ops *opsstore.Store) *Pool' in text, text[:300]
                 again = rpc.tool('tools_call', dict(call, lease=lease))
                 assert not again.get('isError')
-                assert json.loads(again['content'][-1]['text'])['recalldock_gateway']['lease'] == lease
+                assert again['_meta']['recalldock_lease'] == lease
                 assert children(rpc.p.pid) == owned, 'lease did not reuse the same backend processes'
                 report['go_signature_and_reuse_verified'] = True
             assert not rpc.tool('tools_release', dict(lease=lease)).get('isError')

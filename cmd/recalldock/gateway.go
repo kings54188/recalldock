@@ -9,7 +9,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/mark3labs/mcp-go/server"
 	"recalldock.local/recalldock/internal/gateway"
@@ -225,12 +224,23 @@ func runGateway(args []string) (err error) {
 			return closeErr
 		}
 	}
-	// A bad subcommand/input never creates a database. list/help remain read-only.
-	ops, err := opsstore.Open(dir, true)
-	if err != nil {
-		return err
+	// Only subcommands that read or write the tool catalog need a live operations
+	// database. It used to be opened writable for every subcommand, so `add`,
+	// `list`, `check`, `enable`, `disable` and `revoke` — all of which touch only
+	// gateway.json — created an 80 KiB operations.db as a side effect.
+	//
+	// catalogReaders consult it; the others never do. `add`/`enable`/`disable`
+	// call pool.Update, which writes the registry file, not this database.
+	needsCatalog := sub != "add" && sub != "list" && sub != "check" &&
+		sub != "enable" && sub != "disable" && sub != "revoke"
+	var ops *opsstore.Store
+	if needsCatalog {
+		ops, err = opsstore.Open(dir, true)
+		if err != nil {
+			return err
+		}
+		defer ops.Close()
 	}
-	defer ops.Close()
 	pool := gateway.NewPool(registry, ops)
 	defer pool.Close()
 	pool.Host, pool.HostSessionID = host, hostSession
@@ -250,8 +260,12 @@ func runGateway(args []string) (err error) {
 				fmt.Fprintf(os.Stderr, "recalldock gateway: stale grant %s/%s (grant=%s current=%s read_only=%v); run gateway discover, review the new definition and explicitly re-grant in strict mode\n", grant.Server, grant.Tool, shortHash(grant.GrantHash), shortHash(grant.CurrentHash), grant.ReadOnly)
 			}
 		}
-		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		ctx, stop := signal.NotifyContext(context.Background(), gatewayShutdownSignals()...)
 		defer stop()
+		if observer := startAutoSnapshotObserver(ctx, dir, host, ops); observer != nil {
+			pool.CurrentSnapshotSlotKey = observer.CurrentSlotKey
+			defer observer.StopAndFlush()
+		}
 		return server.NewStdioServer(gateway.NewServer(pool)).Listen(ctx, os.Stdin, os.Stdout)
 	case "add":
 		return pool.Update(func(r *gateway.Registry) error {

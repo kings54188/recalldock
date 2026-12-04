@@ -647,7 +647,7 @@ def main():
         call_res = res2[2]['result']
         assert not call_res.get('isError'), call_res
         assert 'Windows SQLite' in call_res['content'][0]['text'] or 'alpha' in call_res['content'][0]['text'].lower() or 'Memory Context' in call_res['content'][0]['text']
-        lease = json.loads(call_res['content'][-1]['text'])['recalldock_gateway']['lease']
+        lease = call_res['_meta']['recalldock_lease']
         assert lease
 
         # Also verify explicit lease release, config-change detection, removal denial, and work backup
@@ -664,7 +664,7 @@ def main():
             rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2024-11-05', 'capabilities': {}, 'clientInfo': {'name': 'win-ci', 'version': '1'}}})
             r_call = rpc({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': 'tools_call', 'arguments': {'server': 'srv-08', 'tool': 'mem_context', 'schema_hash': schema_hash, 'root': str(proj_a), 'arguments': {'mode': 'index'}}}})['result']
             assert not r_call.get('isError'), r_call
-            live_lease = json.loads(r_call['content'][-1]['text'])['recalldock_gateway']['lease']
+            live_lease = r_call['_meta']['recalldock_lease']
             r_rel = rpc({'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': 'tools_release', 'arguments': {'lease': live_lease}}})['result']
             assert not r_rel.get('isError') and 'released' in json.dumps(r_rel), r_rel
 

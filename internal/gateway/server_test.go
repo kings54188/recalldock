@@ -228,7 +228,7 @@ func TestGatewayFixedSurfaceAndProgressIsolation(t *testing.T) {
 }
 
 // Real hosts may hide MCP _meta from the model. Lease control must also work
-// through text content without replacing backend images or structured results.
+// through an explicit lookup without altering backend images or structured results.
 func TestModelVisibleLeaseAndErrorCleanup(t *testing.T) {
 	p, root, _ := poolFixture(t, true)
 	if _, _, err := p.Discover("test"); err != nil {
@@ -263,25 +263,23 @@ func TestModelVisibleLeaseAndErrorCleanup(t *testing.T) {
 	}
 	visibleLease := func(r *mcp.CallToolResult) string {
 		t.Helper()
-		for _, item := range r.Content {
-			if text, ok := item.(mcp.TextContent); ok {
-				var control struct {
-					Gateway struct {
-						Lease string `json:"lease"`
-						TTL   int    `json:"idle_ttl_seconds"`
-					} `json:"recalldock_gateway"`
-				}
-				if json.Unmarshal([]byte(text.Text), &control) == nil && control.Gateway.Lease != "" && control.Gateway.TTL == 300 {
-					return control.Gateway.Lease
-				}
-			}
+		token, _ := r.Meta.AdditionalFields["recalldock_lease"].(string)
+		descriptor := call(ctx, "tools_describe", map[string]any{"server": "test", "lease_root": root})
+		var info struct {
+			Data struct {
+				Lease string `json:"lease"`
+				TTL   int    `json:"idle_ttl_seconds"`
+			} `json:"data"`
 		}
-		t.Fatal("model-visible result has no lease")
-		return ""
+		if descriptor.IsError || json.Unmarshal([]byte(descriptor.Content[0].(mcp.TextContent).Text), &info) != nil ||
+			info.Data.Lease == "" || info.Data.Lease != token || info.Data.TTL != 300 {
+			t.Fatalf("lease lookup disagrees with MCP metadata: %+v", descriptor)
+		}
+		return token
 	}
 	args := map[string]any{"server": "test", "tool": "image", "root": root, "expected_schema_hash": hashes["image"], "arguments": map[string]any{}}
 	r := call(ctx, "tools_call", args)
-	if !r.IsError || r.StructuredContent == nil {
+	if !r.IsError || r.StructuredContent == nil || len(r.Content) != 1 {
 		t.Fatalf("lost native result: %+v", r)
 	}
 	if _, ok := r.Content[0].(mcp.ImageContent); !ok {
@@ -290,6 +288,38 @@ func TestModelVisibleLeaseAndErrorCleanup(t *testing.T) {
 	token := visibleLease(r)
 	if r.Meta == nil || r.Meta.AdditionalFields["recalldock_lease"] != token {
 		t.Fatal("metadata token differs")
+	}
+	otherRoot := t.TempDir()
+	lookup := func(c *client.Client, root string) string {
+		t.Helper()
+		r := schemaCall(t, ctx, c, "tools_describe", map[string]any{"server": "test", "lease_root": root})
+		var info struct {
+			Data struct{ Lease string } `json:"data"`
+		}
+		if r.IsError || json.Unmarshal([]byte(schemaText(t, r)), &info) != nil {
+			t.Fatal("lease lookup returned an invalid envelope")
+		}
+		return info.Data.Lease
+	}
+	if got := lookup(c, otherRoot); got != "" {
+		t.Fatal("another canonical root revealed the lease")
+	}
+	alias := filepath.Join(otherRoot, "alias")
+	if err := os.Symlink(root, alias); err == nil {
+		if got := lookup(c, alias); got != token {
+			t.Fatal("same owner and physical root did not recover the lease via its alias")
+		}
+	}
+	other, err := client.NewInProcessClient(NewServer(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if _, err := other.Initialize(ctx, mcp.InitializeRequest{Params: mcp.InitializeParams{ProtocolVersion: mcp.LATEST_PROTOCOL_VERSION}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := lookup(other, root); got != "" {
+		t.Fatal("another Gateway session revealed the lease")
 	}
 	args["lease"] = token
 	if visibleLease(call(ctx, "tools_call", args)) != token {
@@ -380,5 +410,62 @@ func TestModelCannotChooseGatewaySession(t *testing.T) {
 	token := r.Meta.AdditionalFields["recalldock_lease"].(string)
 	if r := call("tools_release", map[string]any{"lease": token}); r.IsError {
 		t.Fatal("owner release failed")
+	}
+}
+
+func TestGatewayPublicationFixtureStaysPureJSON(t *testing.T) {
+	p, root, _ := poolFixture(t, true)
+	body, err := os.ReadFile("testdata/guards_publication.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Trust = "agent"
+	if _, _, err := p.Discover("test"); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"warn", "redact", "strict"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("RECALLDOCK_GUARDS_PRIVACY", mode)
+			c, err := client.NewInProcessClient(NewServer(p))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			ctx := context.Background()
+			if _, err := c.Initialize(ctx, mcp.InitializeRequest{Params: mcp.InitializeParams{ProtocolVersion: mcp.LATEST_PROTOCOL_VERSION, ClientInfo: mcp.Implementation{Name: "fixture", Version: "1"}}}); err != nil {
+				t.Fatal(err)
+			}
+			payload := strings.TrimSpace(string(body))
+			for i := range 48 {
+				wire := fmt.Sprintf(`{"step":%d,"operation":%q,"publication":%s}`, i, []string{"read_document", "edit_paragraph", "read_spreadsheet"}[i%3], payload)
+				result := schemaCall(t, ctx, c, "tools_call", map[string]any{
+					"server": "test", "tool": "echo", "root": root, "arguments": map[string]any{"message": wire},
+				})
+				if result.IsError || len(result.Content) != 1 || schemaText(t, result) != wire || !json.Valid([]byte(schemaText(t, result))) {
+					t.Fatalf("non-code pass-through changed at operation %d: %+v", i, result)
+				}
+			}
+			secret := "sk-" + "ABCD1234efgh5678ijkl"
+			result := schemaCall(t, ctx, c, "tools_call", map[string]any{
+				"server": "test", "tool": "echo", "root": root, "arguments": map[string]any{"message": secret},
+			})
+			if mode == "warn" {
+				if result.IsError || len(result.Content) != 1 || schemaText(t, result) != secret {
+					t.Fatalf("warn altered native response: %+v", result)
+				}
+			} else if !result.IsError || strings.Contains(schemaText(t, result), secret) {
+				t.Fatalf("strict failed to reject without revealing credential: %+v", result)
+			}
+			lease := schemaCall(t, ctx, c, "tools_describe", map[string]any{"server": "test", "lease_root": root})
+			var descriptor struct {
+				Data struct{ Lease string } `json:"data"`
+			}
+			if err := json.Unmarshal([]byte(schemaText(t, lease)), &descriptor); err != nil || descriptor.Data.Lease == "" {
+				t.Fatalf("lease lookup: %v", err)
+			}
+			if released := schemaCall(t, ctx, c, "tools_release", map[string]any{"lease": descriptor.Data.Lease}); released.IsError {
+				t.Fatal(schemaText(t, released))
+			}
+		})
 	}
 }

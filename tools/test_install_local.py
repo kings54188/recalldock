@@ -260,6 +260,73 @@ class InstallerTest(unittest.TestCase):
             self.assertEqual(config.read_text(), original)
             self.assertFalse((home / '.local/bin/recalldock').exists())
 
+    def test_a38_native_hook_upgrade_apply_and_rollback(self):
+        with tempfile.TemporaryDirectory(prefix='recalldock-guard-upgrade-') as tmp:
+            base = Path(tmp)
+            release = self.release(base)
+            plugin = release / 'marketplace/plugins/antigravity/plugin.json'
+            plugin.parent.mkdir(parents=True)
+            plugin.write_text('{}')
+            meta = json.loads((release/'release.json').read_bytes())
+            meta['files'][str(plugin.relative_to(release))] = hashlib.sha256(plugin.read_bytes()).hexdigest()
+            (release/'release.json').write_text(json.dumps(meta))
+            home = base/'home'
+            home.mkdir()
+            source = home/'.codex/config.toml'
+            command = '"$HOME/.local/bin/recalldock" host-event codex'
+            block = '# BEGIN RECALLDOCK NATIVE GUARD HOOKS\n'
+            for event in ('PreToolUse','PostToolUse'):
+                block += f'[[hooks.{event}]]\n[[hooks.{event}.hooks]]\ntype = "command"\ncommand = {json.dumps(command)}\ntimeout = 5\n\n'
+            block += '# END RECALLDOCK NATIVE GUARD HOOKS\n'
+            for event in ('pre_tool_use','post_tool_use'):
+                key = f'{source}:{event}:0:0'
+                identity = {'event_name':event,'hooks':[{'type':'command','command':command,'timeout':5,'async':False}]}
+                trust = 'sha256:' + hashlib.sha256(json.dumps(identity,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+                for field, value in [('trusted_hash',trust),('enabled',True)]:
+                    block = i.m.toml_set(block,['hooks','state',key,field],value)
+            codex = block + '[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ncommand="user-session"\n'
+            root = home/'.dsh/cordis.patch.yml'
+            dsh = '- insert:\n  - id: recalldock-rabm-cordis\n    name: "/old/release/rabm-cordis-plugin.mjs"\n  - id: external\n    name: "@user/external"\n'
+            dsh += '# BEGIN RECALLDOCK GATEWAY\n- insert:\n  - id: mcp-recalldock-gateway\n    config:\n      command: "/old/rd"\n# END RECALLDOCK GATEWAY\n'
+            dsh_profile = home/'.dsh/profiles/web/cordis.patch.yml'
+            legacy_profile = '# BEGIN RECALLDOCK NATIVE HOOK\n- insert:\n    - id: recalldock-rabm-cordis\n      name: "/old/rabm-cordis-plugin.mjs"\n      config:\n        command: "/old/rd"\n        dataDir: "/old/data"\n# END RECALLDOCK NATIVE HOOK\n'
+            user = {'type':'command','command':'custom-tool'}
+            claude = {'hooks':{'PreToolUse':[{'matcher':'*','hooks':[{'type':'command','command':'exec "$HOME/.local/bin/recalldock" host-event claude-code --event PreToolUse'},user]}]}}
+            agy = {'hooks':{'SessionStart':[user]},'recalldock-guards':{'Stop':[{'type':'command','command':'"$HOME/.local/bin/recalldock" host-event antigravity --event Stop'}]}}
+            cc_path = home/'.claude/settings.json'
+            agy_path = home/'.gemini/config/plugins/recalldock/hooks.json'
+            files = {source:codex,root:dsh,dsh_profile:legacy_profile,cc_path:json.dumps(claude),agy_path:json.dumps(agy)}
+            for path, body in files.items():
+                path.parent.mkdir(exist_ok=True,parents=True)
+                path.write_text(body)
+                path.chmod(0o640)
+            command = [sys.executable,str(SCRIPT),'--release',str(release),'--home',str(home)]
+            for host in ('codex','claude-code','dsh','antigravity'):
+                command += ['--host',host]
+            def install(*args):
+                proc = subprocess.run(command+list(map(str,args)),capture_output=True,text=True,timeout=10)
+                self.assertEqual(proc.returncode,0,proc.stderr)
+                return json.loads(proc.stdout)
+            plan = install()
+            for path, body in files.items():
+                self.assertEqual(path.read_text(),body)
+            backup = base/'backup'
+            install('--apply','--expected-sha256',plan['plan_sha256'],'--backup',backup)
+            current = tomllib.loads(source.read_text())
+            self.assertEqual(current['hooks'],{'SessionStart':[{'hooks':[{'command':'user-session'}]}]})
+            self.assertIn('id: external',root.read_text())
+            self.assertIn('id: mcp-recalldock-gateway',root.read_text())
+            self.assertNotIn('rabm-cordis',root.read_text())
+            self.assertEqual(dsh_profile.read_text(),'[]\n')
+            self.assertEqual(json.loads(cc_path.read_text())['hooks']['PreToolUse'][0]['hooks'],[user])
+            self.assertEqual(json.loads(agy_path.read_text()),{'hooks':{'SessionStart':[user]}})
+            self.assertEqual(install()['files'],[])
+            rollback = subprocess.run([sys.executable,str(SCRIPT),'--rollback','--backup',str(backup)],capture_output=True,text=True,timeout=10)
+            self.assertEqual(rollback.returncode,0,rollback.stderr)
+            for path, body in files.items():
+                self.assertEqual(path.read_text(),body)
+                self.assertEqual(path.stat().st_mode & 0o777,0o640)
+
     def test_mode_only_install_preview_cas_and_rollback(self):
         with tempfile.TemporaryDirectory(prefix='recalldock-install-mode-') as tmp:
             base = Path(tmp); release = self.release(base); home = base / 'home'; home.mkdir()

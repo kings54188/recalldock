@@ -143,6 +143,11 @@ const (
 	ObservationStateNeedsReview = "needs_review"
 	ObservationStateArchived    = "archived"
 
+	// staleReasonContentChanged marks a summary invalidated by an edit to the
+	// content it describes. It is the only stale reason a review can resolve;
+	// dependency-driven staleness needs the source to be re-read.
+	staleReasonContentChanged = "observation_content_changed"
+
 	SummaryStateMissing = "missing"
 	SummaryStateFresh   = "fresh"
 	SummaryStateStale   = "stale"
@@ -916,6 +921,7 @@ type ExportData struct {
 // ─── Config ──────────────────────────────────────────────────────────────────
 
 type Config struct {
+	SQLiteBusyTimeout    time.Duration
 	DataDir              string
 	RequireExisting      bool
 	ExpectedStoreID      string
@@ -1147,10 +1153,14 @@ func New(cfg Config) (*Store, error) {
 		return nil, err
 	}
 
+	busyTimeout := cfg.SQLiteBusyTimeout
+	if busyTimeout <= 0 {
+		busyTimeout = 5 * time.Second
+	}
 	// SQLite performance pragmas
 	pragmas := []string{
 		// Install the busy handler before journal mode can contend with another opener.
-		"PRAGMA busy_timeout = 5000",
+		fmt.Sprintf("PRAGMA busy_timeout = %d", busyTimeout.Milliseconds()),
 		"PRAGMA journal_mode = WAL",
 		"PRAGMA synchronous = NORMAL",
 		"PRAGMA foreign_keys = ON",
@@ -3402,7 +3412,7 @@ func (s *Store) prepareObservationMutationMode(p AddObservationParams, strictNew
 					staleAt, staleReason = nil, nil
 				} else if existing.Abstract != "" || existing.Overview != "" {
 					targetSummaryState = SummaryStateStale
-					staleAt, staleReason = Now(), "observation_content_changed"
+					staleAt, staleReason = Now(), staleReasonContentChanged
 				}
 				if _, err := s.execHook(tx,
 					`UPDATE observations
@@ -3734,6 +3744,22 @@ func (s *Store) ObservationsNeedingReview(project string, limit int, status stri
 // MarkReviewed resets an observation's review_after using its type's configured decay offset.
 // Types without a decay offset return to a NULL review_after value.
 // This lifecycle reset is intentionally local-only until the sync wire format includes review_after.
+//
+// It also clears a stale summary that was caused by a content change, because
+// otherwise the operation did not do the one thing an operator needs from it.
+// When an edit changes content but leaves the abstract in place, the row is
+// marked stale (stale_at set, summary_state "stale", reason
+// "observation_content_changed") and default retrieval excludes it. Marking such
+// a memory reviewed used to touch only review_after, so the memory stayed
+// invisible no matter how often it was reviewed: a content edit made it
+// disappear for good while the CLI reported success.
+//
+// The scope is deliberately narrow. A stale marker whose reason is a dependency
+// change is NOT cleared here: a dependency going stale means the memory may
+// contradict a source it derives from, and only re-reading that source resolves
+// it. Clearing it on review would hide a real conflict, and the dependency
+// review flow asserts this ("mark_reviewed must not clear dependency stale
+// state"). So only the content-change reason is cleared.
 func (s *Store) MarkReviewed(id int64) error {
 	return s.withTx(func(tx *sql.Tx) error {
 		obs, err := s.getObservationTx(tx, id)
@@ -3748,7 +3774,20 @@ func (s *Store) MarkReviewed(id int64) error {
 		if months, ok := decayReviewAfterMonths[obs.Type]; ok {
 			reviewAfter = time.Now().UTC().AddDate(0, months, 0).Format("2006-01-02 15:04:05")
 		}
+		// review_after is always reset: that is the operation's original contract
+		// and what resolves a memory whose review window merely elapsed.
 		if _, err := s.execHook(tx, `UPDATE observations SET review_after = ?, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, reviewAfter, id); err != nil {
+			return err
+		}
+		// Clearing a stale summary is narrower: only a content-change stale marker is
+		// resolved by review. Dependency-driven staleness still needs its source to
+		// be re-read, so its row is deliberately untouched here.
+		if _, err := s.execHook(tx, `UPDATE observations
+			SET summary_state = ?, summary_revision = revision_count,
+			    stale_at = NULL, stale_reason = NULL
+			WHERE id = ? AND deleted_at IS NULL
+			  AND summary_state = ? AND stale_reason = ?`,
+			SummaryStateFresh, id, SummaryStateStale, staleReasonContentChanged); err != nil {
 			return err
 		}
 		return nil
@@ -4201,7 +4240,7 @@ func (s *Store) updateObservationTx(tx *sql.Tx, id int64, p UpdateObservationPar
 		if strings.TrimSpace(obs.Abstract) != "" || strings.TrimSpace(obs.Overview) != "" {
 			summaryState = SummaryStateStale
 			if staleAt == nil {
-				now, reason := Now(), "observation_content_changed"
+				now, reason := Now(), staleReasonContentChanged
 				staleAt, staleReason = &now, &reason
 			}
 		}
@@ -4652,6 +4691,12 @@ func (s *Store) search(query string, opts SearchOptions) ([]SearchResult, error)
 		ftsQuery = sanitizeFTSCandidates(query)
 	} else {
 		ftsQuery = sanitizeFTS(query)
+	}
+	if !opts.RawFTS && strings.TrimSpace(ftsQuery) == "" {
+		// The query was only quotes and separators, so sanitising left nothing to
+		// match. FTS5 rejects an empty expression as a syntax error; no lexical
+		// match is the correct result for input that carries no terms.
+		return nil, nil
 	}
 
 	// FTS must drive the join so ancestry checks run only for lexical matches.
@@ -9190,12 +9235,43 @@ func sanitizeFTS(query string) string {
 
 func literalFTSQuery(query, separator string) string {
 	words := strings.Fields(query)
-	for i, w := range words {
+	kept := make([]string, 0, len(words))
+	for _, w := range words {
 		w = strings.Trim(w, `"`)
+		if w == "" {
+			continue
+		}
+		// Drop English function words before they become required FTS terms.
+		// Without this, a natural question is ANDed as every one of its words,
+		// so "what is our session token cache ttl" requires "what", "is" and
+		// "our" to appear in the stored memory — they never do, and a memory that
+		// matches the four content words scores no match at all. The same query
+		// written as keywords returns the right result, which is the tell.
+		//
+		// Only exact lowercase function words are dropped, and only when other
+		// content words remain, so a query that is nothing but function words
+		// still searches rather than becoming empty.
+		if englishStopWords[strings.ToLower(w)] {
+			continue
+		}
 		// FTS5 escapes literal quotes by doubling them inside a phrase.
-		words[i] = `"` + strings.ReplaceAll(w, `"`, `""`) + `"`
+		kept = append(kept, `"`+strings.ReplaceAll(w, `"`, `""`)+`"`)
 	}
-	return strings.Join(words, separator)
+	if len(kept) == 0 {
+		// Nothing survived: either every word was a function word, or the query was
+		// only quotes and punctuation. Fall back to the literal words so a query
+		// made entirely of function words still searches, and so quoting-only input
+		// keeps its previous behaviour rather than becoming an empty FTS expression
+		// (which FTS5 rejects as a syntax error).
+		for _, w := range words {
+			w = strings.Trim(w, `"`)
+			if w == "" {
+				continue
+			}
+			kept = append(kept, `"`+strings.ReplaceAll(w, `"`, `""`)+`"`)
+		}
+	}
+	return strings.Join(kept, separator)
 }
 
 // hasFTSSyntax reports constructs that are operators rather than ordinary

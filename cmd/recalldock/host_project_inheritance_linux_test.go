@@ -90,7 +90,7 @@ func TestHostLinkedWorktreeLifecycleReusesMainProject(t *testing.T) {
 				}
 				body, _ := json.Marshal(payload)
 				var out bytes.Buffer
-				if err := runHostEvent(cfg, args, bytes.NewReader(body), &out); err != nil || out.Len() == 0 {
+				if err := runHostEvent(cfg, args, bytes.NewReader(body), &out); err != nil || out.Len() != 0 {
 					t.Fatalf("linked lifecycle failed: %v %s", err, out.String())
 				}
 				s, err = store.New(cfg)

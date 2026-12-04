@@ -28,7 +28,17 @@ var (
 	ErrGeneration        = worklog.ErrGeneration
 	ErrOperationConflict = errors.New("operation ID already refers to different input")
 	ErrBudget            = worklog.ErrBudget
-	namePattern          = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,79}$`)
+	// ErrInvalidLane separates "your lane argument is malformed" from "that lane
+	// does not exist". Both used to surface as ErrNotFound, so a caller that
+	// mistyped a lane (capital letter, separator, traversal) was told to go find
+	// a lane instead of fixing the argument.
+	ErrInvalidLane = errors.New("invalid lane: use lowercase letters, digits, underscore or hyphen, starting with a letter or digit, at most 80 characters")
+	// ErrNoEventAtGeneration separates "this generation exists but records no
+	// event" from "this lane or generation does not exist". Reusing ErrNotFound
+	// forced callers to probe generations blindly: with view=history, an event
+	// lookup that missed looked exactly like a wrong lane.
+	ErrNoEventAtGeneration = errors.New("no event at this generation; view=history marks which generations carry events")
+	namePattern            = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,79}$`)
 )
 
 type Checkpoint struct {
@@ -44,16 +54,21 @@ type Writer struct {
 }
 
 type Task struct {
-	Root       string  `json:"root"`
-	Lane       string  `json:"lane"`
-	ID         int64   `json:"checkpoint_id"`
-	Generation int64   `json:"generation"`
-	Goal       string  `json:"goal"`
-	Status     string  `json:"status"`
-	NeedsCheck bool    `json:"needs_check,omitempty"`
-	UpdatedAt  string  `json:"updated_at"`
-	Replayed   bool    `json:"replayed,omitempty"`
-	Writer     *Writer `json:"writer,omitempty"`
+	Root       string `json:"root"`
+	Lane       string `json:"lane"`
+	ID         int64  `json:"checkpoint_id"`
+	Generation int64  `json:"generation"`
+	Kind       string `json:"kind,omitempty"`
+	Goal       string `json:"goal"`
+	Status     string `json:"status"`
+	NeedsCheck bool   `json:"needs_check,omitempty"`
+	// HasEvent marks generations that carry an event, so a caller reading a
+	// history timeline can pick the right generation for view=event instead of
+	// probing each one. Only populated by History.
+	HasEvent  bool    `json:"has_event,omitempty"`
+	UpdatedAt string  `json:"updated_at"`
+	Replayed  bool    `json:"replayed,omitempty"`
+	Writer    *Writer `json:"writer,omitempty"`
 }
 
 type FindOptions struct {
@@ -65,12 +80,13 @@ type FindOptions struct {
 }
 
 type TaskPage struct {
-	Tasks   []Task `json:"tasks"`
-	After   string `json:"after,omitempty"`
-	Before  int64  `json:"before,omitempty"`
-	HasMore bool   `json:"has_more"`
-	Total   int    `json:"total"`
-	Order   string `json:"order,omitempty"`
+	Tasks                  []Task                         `json:"tasks"`
+	After                  string                         `json:"after,omitempty"`
+	Before                 int64                          `json:"before,omitempty"`
+	HasMore                bool                           `json:"has_more"`
+	Total                  int                            `json:"total"`
+	Order                  string                         `json:"order,omitempty"`
+	DeterministicSnapshots []DeterministicSnapshotSummary `json:"deterministic_snapshots,omitempty"`
 }
 
 type GenerationConflictError struct {
@@ -85,15 +101,17 @@ func (e *GenerationConflictError) Error() string {
 func (e *GenerationConflictError) Unwrap() error { return ErrGeneration }
 
 type Snapshot struct {
-	Root       string     `json:"root"`
-	Lane       string     `json:"lane"`
-	ID         int64      `json:"checkpoint_id"`
-	Generation int64      `json:"generation"`
-	UpdatedAt  string     `json:"updated_at"`
-	Checkpoint Checkpoint `json:"checkpoint"`
-	Replayed   bool       `json:"replayed,omitempty"`
-	NeedsCheck bool       `json:"needs_check,omitempty"`
-	Writer     *Writer    `json:"writer,omitempty"`
+	Root                  string                 `json:"root"`
+	Lane                  string                 `json:"lane"`
+	ID                    int64                  `json:"checkpoint_id"`
+	Generation            int64                  `json:"generation"`
+	Kind                  string                 `json:"kind,omitempty"`
+	UpdatedAt             string                 `json:"updated_at"`
+	Checkpoint            Checkpoint             `json:"checkpoint"`
+	Replayed              bool                   `json:"replayed,omitempty"`
+	NeedsCheck            bool                   `json:"needs_check,omitempty"`
+	Writer                *Writer                `json:"writer,omitempty"`
+	DeterministicSnapshot *DeterministicSnapshot `json:"deterministic_snapshot,omitempty"`
 }
 
 type Event struct {
@@ -211,7 +229,7 @@ func validateEvent(e Event) error {
 }
 
 func (s Snapshot) Task() Task {
-	t := Task{Root: s.Root, Lane: s.Lane, ID: s.ID, Generation: s.Generation, Goal: clip(s.Checkpoint.Goal, 200), Status: s.Checkpoint.Status, NeedsCheck: s.NeedsCheck, UpdatedAt: s.UpdatedAt, Replayed: s.Replayed, Writer: s.Writer}
+	t := Task{Root: s.Root, Lane: s.Lane, ID: s.ID, Generation: s.Generation, Kind: s.Kind, Goal: clip(s.Checkpoint.Goal, 200), Status: s.Checkpoint.Status, NeedsCheck: s.NeedsCheck, UpdatedAt: s.UpdatedAt, Replayed: s.Replayed, Writer: s.Writer}
 	for _, op := range s.Checkpoint.Operations {
 		if op.Status == "started" || op.Status == "applied" || op.Status == "needs_check" {
 			t.NeedsCheck = true
@@ -229,10 +247,11 @@ func EncodeSnapshot(s Snapshot, mode string) ([]byte, error) {
 	case "l1":
 		value = struct {
 			Task
-			Summary  string   `json:"summary"`
-			Next     []string `json:"next,omitempty"`
-			Blockers []string `json:"blockers,omitempty"`
-		}{s.Task(), s.Checkpoint.Summary, s.Checkpoint.Next, s.Checkpoint.Blockers}
+			Summary               string                     `json:"summary"`
+			Next                  []string                   `json:"next,omitempty"`
+			Blockers              []string                   `json:"blockers,omitempty"`
+			DeterministicSnapshot *DeterministicSnapshotHint `json:"deterministic_snapshot,omitempty"`
+		}{s.Task(), s.Checkpoint.Summary, s.Checkpoint.Next, s.Checkpoint.Blockers, s.DeterministicSnapshot.L1Hint()}
 	case "l2":
 		value = s
 		limit = DetailLimit
@@ -241,17 +260,106 @@ func EncodeSnapshot(s Snapshot, mode string) ([]byte, error) {
 	}
 	body, err := Encode(value, mode, limit)
 	if errors.Is(err, ErrBudget) && mode == "l1" {
-		s.Checkpoint.Summary = clip(s.Checkpoint.Summary, 500)
-		s.Checkpoint.Next = nil
-		s.Checkpoint.Blockers = nil
-		value = struct {
-			Task
-			Summary    string `json:"summary"`
-			DetailHint string `json:"detail_hint"`
-		}{s.Task(), s.Checkpoint.Summary, "read l2 with this generation for selected details"}
-		return encode(value, mode, limit, true)
+		// The first L1 payload did not fit the 2 KiB budget. The previous fallback
+		// dropped next and blockers outright, which is a data-loss trap: "resume a
+		// task, then write progress" is the main recovery flow, and a checkpoint
+		// write replaces the whole record, so anything the L1 read silently omitted
+		// disappeared from the task plan.
+		//
+		// Truncate in graded steps instead, and keep the task's forward-looking
+		// fields whenever they can fit at all. Anything genuinely dropped is
+		// counted in the response rather than vanishing.
+		return encodeL1Fallback(s, limit)
+	}
+	if errors.Is(err, ErrBudget) && mode == "l2" && s.DeterministicSnapshot != nil {
+		// Never let an attached safety-net snapshot break L2 encoding of a large formal checkpoint.
+		trimmed := s
+		dsCopy := *s.DeterministicSnapshot
+		dsCopy.Card = clip(dsCopy.Card, 1200)
+		dsCopy.Truncated = true
+		trimmed.DeterministicSnapshot = &dsCopy
+		if b, e2 := encode(trimmed, "l2", limit, true); e2 == nil {
+			return b, nil
+		}
+		trimmed.DeterministicSnapshot = nil
+		return encode(trimmed, "l2", limit, true)
 	}
 	return body, err
+}
+
+// encodeL1Fallback fits an L1 snapshot into the budget while keeping next and
+// blockers if at all possible.
+//
+// The steps are ordered by what a resuming agent can least afford to lose:
+// blockers (why work stopped) and next (what to do) before the free-text summary.
+func encodeL1Fallback(s Snapshot, limit int) ([]byte, error) {
+	summary := clip(s.Checkpoint.Summary, 500)
+	next := clipLines(s.Checkpoint.Next, 120, 3)
+	blockers := clipLines(s.Checkpoint.Blockers, 120, 5)
+
+	type l1 struct {
+		Task
+		Summary         string   `json:"summary"`
+		Next            []string `json:"next,omitempty"`
+		Blockers        []string `json:"blockers,omitempty"`
+		NextOmitted     int      `json:"next_omitted,omitempty"`
+		BlockersOmitted int      `json:"blockers_omitted,omitempty"`
+		DetailHint      string   `json:"detail_hint,omitempty"`
+	}
+
+	// Step 1: short summary, short next and blockers.
+	candidate := l1{Task: s.Task(), Summary: clip(summary, 300), Next: next, Blockers: blockers}
+	if body, err := encode(candidate, "l1", limit, true); err == nil {
+		return body, nil
+	}
+	// Step 2: drop the summary to make room for the plan.
+	candidate.Summary = clip(summary, 120)
+	candidate.DetailHint = "summary shortened; read l2 with this generation for the full text"
+	if body, err := encode(candidate, "l1", limit, true); err == nil {
+		return body, nil
+	}
+	// Step 3: keep next, drop blockers but say how many and where to find them.
+	candidate.Blockers = nil
+	candidate.BlockersOmitted = len(s.Checkpoint.Blockers)
+	candidate.DetailHint = "blockers present; read l2 with this generation for blockers and full details"
+	if body, err := encode(candidate, "l1", limit, true); err == nil {
+		return body, nil
+	}
+	// Step 4: keep one next step, since "what do I do next" is the minimum a
+	// resuming agent needs.
+	candidate.Next = firstLine(next)
+	candidate.NextOmitted = len(next) - len(candidate.Next)
+	if body, err := encode(candidate, "l1", limit, true); err == nil {
+		return body, nil
+	}
+	// Step 5: last resort, L0 only. Still explicit about what was left out.
+	candidate.Next = nil
+	candidate.NextOmitted = len(s.Checkpoint.Next)
+	candidate.DetailHint = "read l2 with this generation for summary, next steps, blockers and details"
+	return encode(candidate, "l1", limit, true)
+}
+
+// clipLines truncates each line to maxBytes and keeps at most maxLines entries.
+func clipLines(lines []string, maxBytes, maxLines int) []string {
+	if len(lines) == 0 {
+		return nil
+	}
+	if len(lines) > maxLines {
+		lines = lines[:maxLines]
+	}
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		out = append(out, clip(line, maxBytes))
+	}
+	return out
+}
+
+// firstLine returns at most one entry as a slice, or nil.
+func firstLine(lines []string) []string {
+	if len(lines) == 0 {
+		return nil
+	}
+	return lines[:1]
 }
 
 func Encode(value any, mode string, limit int) ([]byte, error) {

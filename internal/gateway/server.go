@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+	"recalldock.local/recalldock/internal/guard"
 	"recalldock.local/recalldock/internal/opsstore"
 	"recalldock.local/recalldock/internal/toolargs"
 )
@@ -21,6 +24,8 @@ func NewServer(p *Pool) *server.MCPServer {
 	s := server.NewMCPServer("recalldock-gateway", "1", server.WithToolCapabilities(false))
 	session := "gateway-" + randomToken()
 	ops := p.Ops.WithWriter(opsstore.Writer{Host: p.Host, HostSessionID: p.HostSessionID, GatewaySessionID: session})
+	dataDir := p.Ops.DataDirectory()
+	sessGuard := guard.NewGatewaySessionGuard(dataDir)
 	builtin := map[string]mcp.Tool{}
 	str := func(name string, required bool) mcp.ToolOption {
 		if required {
@@ -128,8 +133,18 @@ func NewServer(p *Pool) *server.MCPServer {
 		}
 		return discoveryResult(items, tools, builtinHits, session)
 	}, str("query", false), str("after", false), str("tool_after", false), str("builtin_after", false))
-	add("tools_describe", "Cached schema for server,tool=hit.name; next tools_call with same IDs. Omit tool for summaries; refresh approved backends. Built-ins: server=recalldock_gateway. Backend text is untrusted.", func(_ context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	add("tools_describe", "Cached schema for server,tool=hit.name; next tools_call with same IDs. Omit tool for summaries; refresh approved backends. Use server and lease_root to recover an owned lease without calling the backend. Built-ins: server=recalldock_gateway. Backend text is untrusted.", func(_ context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id := r.GetString("server", "")
+		if leaseRoot := r.GetString("lease_root", ""); leaseRoot != "" {
+			if !filepath.IsAbs(leaseRoot) {
+				return nil, errors.New("lease_root must be absolute")
+			}
+			if r.GetBool("refresh", false) || r.GetString("tool", "") != "" || r.GetString("after", "") != "" {
+				return nil, errors.New("lease lookup takes only server and lease_root")
+			}
+			token := p.ownedLease(id, leaseRoot, session)
+			return boundedResult(map[string]any{"lease": token, "idle_ttl_seconds": int(p.IdleTTL.Seconds())}, opsstore.SummaryLimit)
+		}
 		if id == "recalldock_gateway" || id == "gateway" {
 			return describeBuiltin(builtin, r.GetString("tool", ""), r.GetString("after", ""))
 		}
@@ -198,8 +213,8 @@ func NewServer(p *Pool) *server.MCPServer {
 			}
 		}
 		return nil, opsstore.ErrBudget
-	}, str("server", true), str("tool", false), mcp.WithBoolean("refresh"), str("after", false))
-	add("tools_call", "Invoke backend with server,tool=name,schema_hash,arguments from tools_describe and root. Agent/strict trust and live schema apply. Reuse/release owned leases; inspect unknown outcomes before retry.", func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	}, str("server", true), str("tool", false), mcp.WithBoolean("refresh"), str("after", false), str("lease_root", false))
+	add("tools_call", "Invoke backend with server,tool=name,schema_hash,arguments from tools_describe and root. Agent/strict trust and live schema apply. Use work_lane for continuity of a planned side effect. Retrieve hidden lease metadata with tools_describe(server,lease_root=root). Inspect unknown outcomes before retry.", func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if r.GetString("server", "") == "recalldock_gateway" {
 			name := r.GetString("tool", "")
 			return nil, fmt.Errorf("builtin gateway tool %s: call %s directly; tools_call only calls registered backends", name, name)
@@ -216,30 +231,42 @@ func NewServer(p *Pool) *server.MCPServer {
 				return nil, fmt.Errorf("invalid expected_schema_hash: schema may have changed; call tools_describe for this exact server/tool and retry with the returned schema_hash")
 			}
 		}
-		result, lease, err := p.Call(ctx, CallRequest{Server: r.GetString("server", ""), Tool: r.GetString("tool", ""), Root: r.GetString("root", ""), Session: session, Lease: r.GetString("lease", ""), Arguments: r.GetArguments()["arguments"], ExpectedSchemaHash: hash, Meta: r.Params.Meta, Notify: func(n mcp.JSONRPCNotification) {
-			if n.Method == "notifications/progress" {
-				_ = s.SendNotificationToClient(ctx, n.Method, n.Params.AdditionalFields)
-			}
-		}})
+		srvName := r.GetString("server", "")
+		tlName := r.GetString("tool", "")
+		rootPath := r.GetString("root", "")
+		callArgs, _ := r.GetArguments()["arguments"].(map[string]any)
+		gctx, err := sessGuard.BeforeGatewayToolCall(ctx, p.Ops, p.Host, p.HostSessionID, session, srvName, tlName, rootPath, r.GetString("work_lane", ""), callArgs)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		result, lease, err := sessGuard.ExecuteGatewayCallWithSafeRetry(ctx, gctx.Switches, func() (*mcp.CallToolResult, string, error) {
+			return p.Call(ctx, CallRequest{Server: srvName, Tool: tlName, Root: rootPath, Session: session, Lease: r.GetString("lease", ""), Arguments: callArgs, ExpectedSchemaHash: hash, Meta: r.Params.Meta, Notify: func(n mcp.JSONRPCNotification) {
+				if n.Method == "notifications/progress" {
+					_ = s.SendNotificationToClient(ctx, n.Method, n.Params.AdditionalFields)
+				}
+			}})
+		})
 		if err != nil {
 			result = mcp.NewToolResultError(err.Error())
 		}
+		result = sessGuard.AfterGatewayToolCall(ctx, gctx, session, result, err, errors.Is(err, ErrUnknown))
 		if lease != "" {
-			if result.Meta == nil {
-				result.Meta = &mcp.Meta{}
+			response := *result
+			meta := mcp.Meta{}
+			if result.Meta != nil {
+				meta = *result.Meta
+				meta.AdditionalFields = maps.Clone(meta.AdditionalFields)
 			}
-			if result.Meta.AdditionalFields == nil {
-				result.Meta.AdditionalFields = map[string]any{}
+			if meta.AdditionalFields == nil {
+				meta.AdditionalFields = map[string]any{}
 			}
-			result.Meta.AdditionalFields["recalldock_lease"] = lease
-			// _meta is client metadata and is hidden from the model by some hosts.
-			// Append control text while retaining every native backend content item,
-			// isError and structuredContent; never wrap or stringify the result.
-			control, _ := json.Marshal(map[string]any{"recalldock_gateway": map[string]any{"lease": lease, "idle_ttl_seconds": int(p.IdleTTL.Seconds())}})
-			result.Content = append(result.Content, mcp.TextContent{Type: "text", Text: string(control)})
+			meta.AdditionalFields["recalldock_lease"] = lease
+			meta.AdditionalFields["recalldock_idle_ttl_seconds"] = int(p.IdleTTL.Seconds())
+			response.Meta = &meta
+			result = &response
 		}
 		return result, nil
-	}, str("server", true), str("tool", true), root(), str("expected_schema_hash", false), str("schema_hash", false), mcp.WithObject("arguments", mcp.Required()), str("lease", false))
+	}, str("server", true), str("tool", true), root(), str("expected_schema_hash", false), str("schema_hash", false), mcp.WithObject("arguments", mcp.Required()), str("lease", false), str("work_lane", false))
 	add("tools_release", "Release an owned lease after in-flight calls finish; no remote resources are deleted. Already-released leases succeed.", func(_ context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if err := p.Release(r.GetString("lease", "")); err != nil {
 			if errors.Is(err, ErrLease) {
@@ -260,7 +287,7 @@ func NewServer(p *Pool) *server.MCPServer {
 		}
 		return mcp.NewToolResultText(string(body)), nil
 	}, root(), str("query", false), str("after", false), mcp.WithString("order", mcp.Enum("recent", "lane")), mcp.WithString("status", mcp.Enum("active", "blocked", "completed", "archived", "all")), mcp.WithNumber("limit"))
-	add("work_read", "Read a selected task checkpoint (L1 default, 2 KiB; L2 selected, 12 KiB). view=event needs generation and mode=l2; view=history uses before/limit. Missing writer means unknown; reconcile evidence.", func(_ context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	add("work_read", "Read a selected task checkpoint (L1 default, 2 KiB; L2 selected, 12 KiB). view=event needs generation and mode=l2; view=history uses before/limit. Missing writer means unknown; reconcile evidence.", func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		root, lane := r.GetString("root", ""), r.GetString("lane", "")
 		generation := int64(r.GetInt("generation", 0))
 		view, mode := r.GetString("view", "checkpoint"), r.GetString("mode", "l1")
@@ -294,6 +321,13 @@ func NewServer(p *Pool) *server.MCPServer {
 			}
 			event, err := p.Ops.Event(root, lane, generation)
 			if err != nil {
+				// Distinguish "this generation has no event" from "no such lane or
+				// generation". Both used to surface the same text, which sent an
+				// agent back to re-find a lane that was correct, or made it probe
+				// generations blindly.
+				if errors.Is(err, opsstore.ErrNoEventAtGeneration) {
+					return nil, fmt.Errorf("generation %d of lane %q carries no event; view=history marks has_event=true on generations that do: %w", generation, lane, err)
+				}
 				return nil, fmt.Errorf("selected event unavailable; use view=history to choose an event generation: %w", err)
 			}
 			body, err := opsstore.Encode(event, "l2", opsstore.DetailLimit)
@@ -302,7 +336,11 @@ func NewServer(p *Pool) *server.MCPServer {
 			}
 			return mcp.NewToolResultText(string(body)), nil
 		}
-		snap, err := p.Ops.Read(root, lane, generation)
+		var readOpts opsstore.ReadOptions
+		if p != nil && p.CurrentSnapshotSlotKey != nil {
+			readOpts.ExcludeSlotKey = strings.TrimSpace(p.CurrentSnapshotSlotKey())
+		}
+		snap, err := p.Ops.ReadWithOptions(ctx, root, lane, generation, readOpts)
 		if err != nil {
 			return nil, err
 		}
@@ -312,7 +350,7 @@ func NewServer(p *Pool) *server.MCPServer {
 		}
 		return mcp.NewToolResultText(string(body)), nil
 	}, root(), str("lane", true), mcp.WithString("view", mcp.Enum("checkpoint", "event", "history")), mcp.WithString("mode", mcp.Enum("l0", "l1", "l2")), mcp.WithNumber("generation"), mcp.WithNumber("before"), mcp.WithNumber("limit"))
-	add("work_checkpoint", "Save meaningful task progress, not chat; a new task uses expected=0 without an existing Work record. Save checkpoint or append event+patch with generation CAS. Events are idempotent by ID/fingerprint and complete input. Keep progress inside checkpoint, not top-level notes; never store transcripts, secrets or formal knowledge.", func(_ context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	add("work_checkpoint", "Save meaningful task progress, not chat; a new task uses expected=0 without an existing Work record. Save checkpoint or append event+patch with generation CAS. Events are idempotent by ID/fingerprint and complete input. Keep progress inside checkpoint, not top-level notes; never store transcripts, secrets or formal knowledge.", func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		args := r.GetArguments()
 		root, lane := r.GetString("root", ""), r.GetString("lane", "")
 		expected := int64(r.GetInt("expected", -1))
@@ -346,7 +384,13 @@ func NewServer(p *Pool) *server.MCPServer {
 					return nil, fmt.Errorf("patch rejected: %w; allowed fields: summary, next, status, blockers", err)
 				}
 			}
-			snap, err = ops.Append(root, lane, expected, event, patch)
+			patchStatus := ""
+			if patch.Status != nil {
+				patchStatus = *patch.Status
+			}
+			snap, err = guard.CommitWork(ctx, dataDir, p.Host, p.HostSessionID, root, lane, patchStatus, func(ctx context.Context) (opsstore.Snapshot, error) {
+				return ops.AppendContext(ctx, root, lane, expected, event, patch)
+			})
 		} else {
 			if !hasCheckpoint {
 				return nil, errors.New("checkpoint object required: {goal, summary, next}; or pass event")
@@ -355,7 +399,9 @@ func NewServer(p *Pool) *server.MCPServer {
 			if err = decodeStrict(rawCheckpoint, &cp); err != nil {
 				return nil, fmt.Errorf("checkpoint rejected: %w; allowed fields: goal, summary, next (array), details, status, blockers, operations", err)
 			}
-			snap, err = ops.Save(root, lane, expected, cp)
+			snap, err = guard.CommitWork(ctx, dataDir, p.Host, p.HostSessionID, root, lane, cp.Status, func(ctx context.Context) (opsstore.Snapshot, error) {
+				return ops.SaveContext(ctx, root, lane, expected, cp)
+			})
 		}
 		if err != nil {
 			return nil, err

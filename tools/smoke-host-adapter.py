@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import selectors
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 
@@ -104,7 +105,12 @@ def main():
         run('save', 'synthetic marker', 'synthetic body', '--type', 'decision', cwd=deep)
         start = json.dumps({'session_id': 'synthetic-123', 'cwd': str(deep), 'hook_event_name': 'SessionStart', 'prompt': 'DO_NOT_STORE_RAW', 'transcript_path': 'DO_NOT_STORE_TRANSCRIPT'})
         hook = run('host-event', 'codex', data=start, cwd=deep)
-        assert 'DO_NOT_STORE' not in hook.stdout and 'codex-synthetic-123' in hook.stdout
+        assert not hook.stdout and not hook.stderr, (hook.stdout, hook.stderr)
+        def registered_session():
+            with sqlite3.connect((base / 'data/recalldock.db').as_uri() + '?mode=ro', uri=True) as db:
+                return db.execute('SELECT project, directory, origin, ended_at, summary FROM sessions WHERE id=?',
+                                  ('codex-synthetic-123',)).fetchone()
+        assert registered_session() == (project, str(root), 'host', None, None)
         mcp = subprocess.Popen([binary, 'mcp', '--tools=agent', '--require-project'], cwd=deep, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
         try:
             select = selectors.DefaultSelector()
@@ -137,7 +143,9 @@ def main():
             mcp.communicate(timeout=10)
         end = json.dumps({'session_id':'synthetic-123', 'cwd':str(deep), 'hook_event_name':'SessionEnd', 'prompt':'DO_NOT_STORE_RAW'})
         run('host-event', 'codex', data=end, cwd=deep)
+        assert registered_session()[3] is not None
         run('host-event', 'codex', data=start, cwd=deep)
+        assert registered_session() == (project, str(root), 'host', None, None)
         print(json.dumps({'synthetic_only': True, 'unbound_fails_closed': True, 'nested_binding': True, 'linked_worktree_identity': True, 'unbound_main_fail_closed': True, 'native_host_dispatch_tested': False, 'lifecycle_metadata_only': True, 'no_model_lifecycle_tools': True, 'no_unregistered_proposal': True, 'all_projects_denied': True, 'resume': True}))
 
 

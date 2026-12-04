@@ -652,7 +652,7 @@ func main() {
 		return
 	}
 	if os.Args[1] == "host-event" {
-		if err := runHostEvent(cfg, os.Args[2:], os.Stdin, os.Stdout); err != nil {
+		if err := runHostEventCommand(cfg, os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, "RecallDock host event:", err)
 			exitFunc(1)
 		}
@@ -688,6 +688,8 @@ func main() {
 		cmdReview(cfg)
 	case "doctor":
 		cmdDoctor(cfg)
+	case "guards":
+		cmdGuards(cfg)
 	case "context":
 		cmdContext(cfg)
 	case "stats":

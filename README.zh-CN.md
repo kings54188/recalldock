@@ -24,7 +24,8 @@ RecallDock 用一个单二进制程序配合两个独立 SQLite 数据库在本�
 ## 核心功能
 
 - **长期记忆（`recalldock.db`）**：保存经过筛选的项目知识、稳定决策与可复用修复方案，由 Agent 按当前任务需要精准检索。
-- **任务接续（Work，`operations.db`）**：按项目目录与任务线保存目标、已验证摘要、下一步与阻塞点；新会话或另一款宿主工具可以从准确检查点继续推进，且普通进度不污染长期记忆。
+- **任务接续（Work，`operations.db`）与零 Token 断点快照**：按项目目录与任务线保存目标、已验证摘要、下一步与阻塞点。支持四宿主（Antigravity / DSH / Claude Code / Codex）**零 Token 确定性断点快照**（`recalldock work capture`）及 Gateway 静默旁路 `auto_snapshot`（连续异常打分 + 心跳 + 有界 `exit_rescue`，单槽位就地覆写不覆盖 formal checkpoint，并可通过 `work_read(view="history")` 查看历史快照）。
+- **模块化运行期护栏（`guards-v2`）**：通过 `~/.recalldock/guards.json` 提供逐模块（`continuity`、`privacy`、`verifier`、`retry`、`rabm`、`auto_snapshot`）、逐宿主与逐项目独立开关，配合 `recalldock guards set` 与只读 `recalldock doctor guards` 查看精准状态；零新增常驻进程，不向宿主上下文注入 `additionalContexts`。
 - **多 Agent 支持**：通过 Codex、Claude Code、Antigravity CLI（`agy`）与 DSH（DeepSeek Harness）各自官方支持的 MCP 及插件/Hook 接口接入，不绑定任何特定模型服务。
 - **按需 MCP Gateway（`recalldock gateway serve`）**：
   - 向模型暴露**固定 7 个 Gateway 工具**（`tools_find`、`tools_describe`、`tools_call`、`tools_release`、`work_find`、`work_read`、`work_checkpoint`），只有用到后端工具时才读取对应定义，避免启动即加载所有后端 Schema。
@@ -51,33 +52,33 @@ RecallDock 用一个单二进制程序配合两个独立 SQLite 数据库在本�
 
 ## 下载与快速安装
 
-> **发布状态说明**：`0.3.24` 为当前正式公开发行版本，Linux 与 Windows 预编译安装包已发布于 [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.3.24)；也可以按下方步骤从源码直接编译使用。
+> **发布状态说明**：`0.3.26` 为当前正式公开发行版本，Linux 与 Windows 预编译安装包已发布于 [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.3.26)；也可以按下方步骤从源码直接编译使用。
 
 前往 [GitHub Releases](https://github.com/kings54188/recalldock/releases) 下载对应平台安装包及 `checksums.txt`。
 
 ### Linux (`x86_64` / `amd64`)
 
-1. 下载 `recalldock_0.3.24_linux_amd64.tar.gz` 与 `checksums.txt`，校验文件完整性：
+1. 下载 `recalldock_0.3.26_linux_amd64.tar.gz` 与 `checksums.txt`，校验文件完整性：
    ```sh
    sha256sum -c checksums.txt --ignore-missing
    ```
 2. 解压到固定的版本目录（安装后会引用其中运行时，请勿放在临时目录后再删）：
    ```sh
    mkdir -p ~/.local/share/recalldock/releases
-   tar -xzf recalldock_0.3.24_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
-   mv ~/.local/share/recalldock/releases/recalldock_0.3.24_linux_amd64 ~/.local/share/recalldock/releases/0.3.24
+   tar -xzf recalldock_0.3.26_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
+   mv ~/.local/share/recalldock/releases/recalldock_0.3.26_linux_amd64 ~/.local/share/recalldock/releases/0.3.26
    ```
 3. 运行引导安装命令（自动识别当前发布包路径、HOME 和已安装宿主，展示完整变更摘要和自动备份目录，由你确认 `[y/N]` 后才执行受保护安装）：
    ```sh
-   python3 ~/.local/share/recalldock/releases/0.3.24/tools/install-local.py --interactive
+   python3 ~/.local/share/recalldock/releases/0.3.26/tools/install-local.py --interactive
    ```
    完成后运行 `recalldock version` 验证。脚本化无交互参数、自定义 `--host`、升级与回滚方式见 [docs/INSTALLATION.md](docs/INSTALLATION.md)。
 
 ### Windows (`x64` / `amd64` 原生 —— 无需 WSL2、无需管理员权限)
 
-1. 下载 `recalldock_0.3.24_windows_amd64.zip` 与 `checksums.txt`，在 PowerShell 中与 `checksums.txt` 自动比对 SHA256：
+1. 下载 `recalldock_0.3.26_windows_amd64.zip` 与 `checksums.txt`，在 PowerShell 中与 `checksums.txt` 自动比对 SHA256：
    ```powershell
-   $zip = "recalldock_0.3.24_windows_amd64.zip"
+   $zip = "recalldock_0.3.26_windows_amd64.zip"
    $actual = (Get-FileHash .\$zip -Algorithm SHA256).Hash.ToLower()
    $expected = ((Select-String -Path .\checksums.txt -Pattern "\b$([regex]::Escape($zip))$").Line -split '\s+')[0].ToLower()
    if ($actual -eq $expected) { "OK: SHA256 校验通过 ($actual)" } else { throw "SHA256 不匹配: $actual != $expected" }
@@ -118,10 +119,15 @@ recalldock save "变更 Schema 前先备份" "升级前先运行 recalldock back
   --type decision --topic ops/backup
 recalldock search "Schema"
 
-# 3. 查看当前目录对应的 Work 任务进度（存于独立 operations.db）
+# 3. 查看当前目录 Work 任务进度，并预览零 Token 确定性断点快照
 recalldock work find --root "$PROJECT_DIR"
+recalldock work capture --dry-run
 
-# 4. 只读扫描宿主已有 MCP 与 Gateway 托管后端的区分状态（绝不输出密钥）
+# 4. 查看运行期护栏状态，按需开关 Gateway 静默旁路 auto_snapshot
+recalldock doctor guards
+recalldock guards set auto_snapshot off   # 或 on
+
+# 5. 只读扫描宿主已有 MCP 与 Gateway 托管后端的区分状态（绝不输出密钥）
 recalldock gateway scan
 recalldock gateway list
 ```
@@ -141,10 +147,15 @@ recalldock save "变更 Schema 前先备份" "升级前先运行 recalldock back
   --type decision --topic ops/backup
 recalldock search "Schema"
 
-# 3. 查看当前目录对应的 Work 任务进度（存于独立 operations.db）
+# 3. 查看当前目录 Work 任务进度，并预览零 Token 确定性断点快照
 recalldock work find --root $ProjectDir
+recalldock work capture --dry-run
 
-# 4. 只读扫描宿主已有 MCP 与 Gateway 托管后端的区分状态（绝不输出密钥）
+# 4. 查看运行期护栏状态，按需开关 Gateway 静默旁路 auto_snapshot
+recalldock doctor guards
+recalldock guards set auto_snapshot off   # 或 on
+
+# 5. 只读扫描宿主已有 MCP 与 Gateway 托管后端的区分状态（绝不输出密钥）
 recalldock gateway scan
 recalldock gateway list
 ```
@@ -185,7 +196,7 @@ recalldock gateway list
 - 首次运行时 Windows 会显示发布者未知，SmartScreen 可能给出警告。这是未签名程序的正常表现，不代表文件被篡改。
 - 完整性由 SHA256 保证，而不是签名。每个 Release 页面都会发布 `checksums.txt`，运行前务必对照校验：
   ```powershell
-  $zip = "recalldock_0.3.24_windows_amd64.zip"
+  $zip = "recalldock_0.3.26_windows_amd64.zip"
   $actual = (Get-FileHash .\$zip -Algorithm SHA256).Hash.ToLower()
   $expected = ((Select-String -Path .\checksums.txt -Pattern "\b$([regex]::Escape($zip))$").Line -split '\s+')[0].ToLower()
   if ($actual -eq $expected) { "OK: SHA256 校验通过 ($actual)" } else { throw "SHA256 不匹配: $actual != $expected" }
@@ -209,6 +220,7 @@ recalldock gateway list
 - [MCP Gateway 后端管理指南（增删改、扫描与权限）](docs/GATEWAY-MCP.md)
 - [CLI 快速上手与日常操作](docs/LOCAL-QUICKSTART.md)
 - [AI Agent 宿主适配与兼容边界](docs/HOST-ADAPTERS.md)
+- [运行期护栏（`guards-v2`）设计决策与边界](docs/GUARDS-V2.md)
 - [安全模型与边界说明](SECURITY.md) | [Gateway 授权机制](docs/GATEWAY-AUTH.md)
 - [隐私与网络行为](docs/PRIVACY.md)
 - [参与贡献](CONTRIBUTING.md)

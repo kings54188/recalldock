@@ -103,8 +103,8 @@ func TestAutomaticHostHookCreatesAndEndsSession(t *testing.T) {
 	if err := runHostEvent(cfg, []string{"codex", "--auto-project"}, event("SessionStart"), &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.Len() == 0 {
-		t.Fatal("missing startup context")
+	if out.Len() != 0 {
+		t.Fatal("registration injected startup context")
 	}
 	if err := runHostEvent(cfg, []string{"codex", "--auto-project"}, event("SessionEnd"), &bytes.Buffer{}); err != nil {
 		t.Fatal(err)

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import selectors
+import sqlite3
 import subprocess
 import tempfile
 
@@ -25,7 +26,11 @@ def main():
         project=run('projects','create','--name','Synthetic evidence project',decode=True)['id']
         run('projects','bind',project,'--directory',root)
         hook=run('host-event','codex',input=json.dumps(dict(session_id='synthetic-evidence',cwd=str(root),hook_event_name='SessionStart')))
-        assert 'codex-synthetic-evidence' in hook
+        assert not hook
+        with sqlite3.connect((base/'data/recalldock.db').as_uri()+'?mode=ro',uri=True) as db:
+            session=db.execute('SELECT project, directory, origin FROM sessions WHERE id=?',
+                               ('codex-synthetic-evidence',)).fetchone()
+        assert session==(project,str(root),'host')
         run('save','Registration owner','Reviewed synthetic source registration BODY_ONLY_NOT_IN_L0')
         exchange=base/'exchange.json';run('export',exchange);owner=json.loads(exchange.read_text())['observations'][0]
         file=root/'source.txt';file.write_text('Synthetic versioned evidence bytes')

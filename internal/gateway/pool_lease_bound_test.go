@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The contributor's tests build synthetic lease structs and call the reclaim
@@ -69,10 +70,15 @@ func TestProductionLeaseLimitIsNotConfigurable(t *testing.T) {
 // until the bound is hit and asserts the refusal is a lease_limit error rather
 // than a spawn past the cap.
 //
-// acquire is used rather than Call because Call releases its lease when the
-// tool returns (done + arm), so sequential calls never accumulate leases and
-// could not reach a bound. The bound protects concurrent holders, which is what
-// this test models by keeping each lease referenced.
+// acquire is used rather than Call because it is the single place a new backend
+// connection is created, so the bound is reached without running tools. This is
+// a convenience, NOT because Call fails to accumulate leases — an earlier
+// version of this comment claimed "sequential calls never accumulate leases and
+// could not reach a bound", which is wrong (Issue #6). Call ends with
+// done()+arm(): done() returns refs to zero, but the lease stays in p.leases
+// until tools_release, idle TTL, backend death, or shutdown. Serial calls to
+// distinct roots therefore do fill the pool, which
+// TestSerialCallsFillTheLeaseBound covers explicitly.
 //
 // Teardown is deterministic: connection.Close() blocks until the child process
 // is reaped (it waits on the cmd.Wait goroutine), and the backend's working
@@ -121,6 +127,138 @@ func TestAcquireRefusesAtLeaseLimitReachingRealBackends(t *testing.T) {
 	}
 }
 
+// TestSerialCallsFillTheLeaseBound is Issue #6's core check: the bound limits
+// live leases, not concurrent calls, so a sequence of *successful serial* calls
+// to distinct roots consumes capacity. This is the behaviour an operator hits in
+// practice — a single agent working through many projects — and it is not an
+// error, but the capacity accounting has to be honest about it.
+//
+// The leases are driven through the same done()+arm() pair that Pool.Call uses,
+// so this models the real call path rather than a synthetic one.
+func TestSerialCallsFillTheLeaseBound(t *testing.T) {
+	p, _, _ := poolFixture(t, true)
+	p.maxLeases = 3
+	if _, _, err := p.Discover("test"); err != nil {
+		t.Fatalf("discover: %v", err)
+	}
+	reg, err := p.registry()
+	if err != nil {
+		t.Fatalf("registry: %v", err)
+	}
+	server := reg.Servers["test"]
+	ctx := context.Background()
+
+	var roots []string
+	for i := 0; i < 3; i++ {
+		root := leaseRoot(t)
+		roots = append(roots, root)
+		l, err := p.acquire(ctx, "test", root, "s", server)
+		if err != nil {
+			t.Fatalf("serial call %d should have been granted: %v", i, err)
+		}
+		t.Cleanup(func() { l.shutdown(true) })
+		// Exactly what Pool.Call's defer does.
+		l.done()
+		l.arm(p)
+	}
+
+	p.mu.Lock()
+	retained := len(p.leases)
+	p.mu.Unlock()
+	if retained != 3 {
+		t.Fatalf("expected 3 idle-but-retained leases after 3 serial calls, got %d", retained)
+	}
+
+	// A fourth distinct root is refused: serial calls did reach the bound.
+	_, err = p.acquire(ctx, "test", leaseRoot(t), "s", server)
+	if err == nil {
+		t.Fatal("a fourth serial call was granted; the bound must count idle retained connections")
+	}
+	if !strings.Contains(err.Error(), "lease_limit") {
+		t.Fatalf("refusal lacks lease_limit marker: %v", err)
+	}
+
+	// Releasing one frees exactly one slot — the stateful sessions stay put.
+	p.mu.Lock()
+	var victim string
+	for token := range p.leases {
+		victim = token
+		break
+	}
+	p.mu.Unlock()
+	if err := p.Release(victim); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	p.mu.Lock()
+	afterRelease := len(p.leases)
+	p.mu.Unlock()
+	if afterRelease != 2 {
+		t.Fatalf("release did not free a slot: %d leases remain", afterRelease)
+	}
+	if _, err := p.acquire(ctx, "test", leaseRoot(t), "s", server); err != nil {
+		t.Fatalf("capacity was not restored after release: %v", err)
+	}
+}
+
+// TestIdleTTLExpiryFreesCapacity proves the TTL is a real release path, so a
+// caller that never calls tools_release is not wedged forever.
+func TestIdleTTLExpiryFreesCapacity(t *testing.T) {
+	p, _, _ := poolFixture(t, true)
+	p.maxLeases = 2
+	p.IdleTTL = 20 * time.Millisecond
+	if _, _, err := p.Discover("test"); err != nil {
+		t.Fatalf("discover: %v", err)
+	}
+	reg, err := p.registry()
+	if err != nil {
+		t.Fatalf("registry: %v", err)
+	}
+	server := reg.Servers["test"]
+	ctx := context.Background()
+
+	var first *lease
+	for i := 0; i < 2; i++ {
+		l, err := p.acquire(ctx, "test", leaseRoot(t), "s", server)
+		if err != nil {
+			t.Fatalf("acquire %d: %v", i, err)
+		}
+		t.Cleanup(func() { l.shutdown(true) })
+		if i == 0 {
+			first = l
+		}
+		l.done()
+		l.arm(p)
+	}
+
+	// Wait for the idle timer to remove the leases. This is the one place a wait
+	// is legitimate: the test is asserting that a timer fires, and the timer is
+	// the mechanism under test. The upper bound is generous relative to IdleTTL.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		p.mu.Lock()
+		n := len(p.leases)
+		p.mu.Unlock()
+		if n == 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	p.mu.Lock()
+	remaining := len(p.leases)
+	p.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("idle TTL did not reclaim leases: %d remain", remaining)
+	}
+
+	// Capacity is usable again.
+	l, err := p.acquire(ctx, "test", leaseRoot(t), "s", server)
+	if err != nil {
+		t.Fatalf("acquire after TTL expiry: %v", err)
+	}
+	t.Cleanup(func() { l.shutdown(true) })
+	_ = first
+}
+
 // TestReleasedLeaseFreesCapacity proves a released lease returns its slot, so
 // the bound does not become a permanent lockout.
 //
@@ -138,8 +276,11 @@ func TestReleasedLeaseFreesCapacity(t *testing.T) {
 
 	// At the bound, a new lease is refused.
 	p.mu.Lock()
-	err := p.reclaimIdleLeaseLocked()
+	closing, err := p.reclaimIdleLeasesLocked()
 	p.mu.Unlock()
+	for _, l := range closing {
+		l.shutdown(true)
+	}
 	if err == nil {
 		t.Fatal("pool at its bound with a referenced lease did not refuse")
 	}
@@ -149,9 +290,12 @@ func TestReleasedLeaseFreesCapacity(t *testing.T) {
 		t.Fatalf("release: %v", err)
 	}
 	p.mu.Lock()
-	err = p.reclaimIdleLeaseLocked()
+	closing, err = p.reclaimIdleLeasesLocked()
 	remaining := len(p.leases)
 	p.mu.Unlock()
+	for _, l := range closing {
+		l.shutdown(true)
+	}
 	if err != nil {
 		t.Fatalf("capacity was not restored after release: %v", err)
 	}
@@ -166,7 +310,6 @@ func TestReclaimKeepsReferencedLeases(t *testing.T) {
 	p, _, _ := poolFixture(t, false)
 	p.maxLeases = 3
 	p.mu.Lock()
-	defer p.mu.Unlock()
 
 	// One referenced lease and two idle-but-unreleased ones. Reclaim may drop
 	// only the idle ones.
@@ -175,7 +318,12 @@ func TestReclaimKeepsReferencedLeases(t *testing.T) {
 	p.leases["idle-1"] = &lease{token: "idle-1", refs: 0, released: true}
 	p.leases["idle-2"] = &lease{token: "idle-2", refs: 0, released: true}
 
-	if err := p.reclaimIdleLeaseLocked(); err != nil {
+	closing, err := p.reclaimIdleLeasesLocked()
+	p.mu.Unlock()
+	for _, l := range closing {
+		l.shutdown(true)
+	}
+	if err != nil {
 		t.Fatalf("reclaim should have succeeded after dropping idle leases: %v", err)
 	}
 	if _, ok := p.leases["busy"]; !ok {
@@ -192,7 +340,6 @@ func TestReclaimToleratesNilConnection(t *testing.T) {
 	p, _, _ := poolFixture(t, false)
 	p.maxLeases = 1
 	p.mu.Lock()
-	defer p.mu.Unlock()
 
 	// refs==0 with a nil conn is exactly the "acquisition failed" shape.
 	p.leases["half"] = &lease{token: "half", refs: 0}
@@ -202,7 +349,12 @@ func TestReclaimToleratesNilConnection(t *testing.T) {
 			t.Fatalf("reclaim panicked on a nil connection: %v", r)
 		}
 	}()
-	if err := p.reclaimIdleLeaseLocked(); err != nil {
+	closing, err := p.reclaimIdleLeasesLocked()
+	p.mu.Unlock()
+	for _, l := range closing {
+		l.shutdown(true)
+	}
+	if err != nil {
 		t.Fatalf("reclaim of a half-acquired lease failed: %v", err)
 	}
 	if len(p.leases) != 0 {
@@ -236,8 +388,11 @@ func TestLeaseLimitErrorIsExplainable(t *testing.T) {
 	p.mu.Unlock()
 
 	p.mu.Lock()
-	err := p.reclaimIdleLeaseLocked()
+	closing, err := p.reclaimIdleLeasesLocked()
 	p.mu.Unlock()
+	for _, l := range closing {
+		l.shutdown(true)
+	}
 	if err == nil {
 		t.Fatal("expected a lease_limit refusal")
 	}

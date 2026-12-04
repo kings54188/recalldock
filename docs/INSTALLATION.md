@@ -6,18 +6,18 @@ This guide covers standard Linux (`x86_64` / `amd64`) user-level installation wi
 
 ## 1. Verify & Unpack the Release
 
-> **Release Status**: `0.3.24` is the current public release; download the packages below from GitHub Releases.
+> **Release Status**: `0.3.26` is the current public release; download the packages below from GitHub Releases.
 
-1. Download `recalldock_0.3.24_linux_amd64.tar.gz` and `checksums.txt` from [GitHub Releases](https://github.com/kings54188/recalldock/releases).
+1. Download `recalldock_0.3.26_linux_amd64.tar.gz` and `checksums.txt` from [GitHub Releases](https://github.com/kings54188/recalldock/releases).
 2. Verify the archive hash:
    ```sh
    sha256sum -c checksums.txt --ignore-missing
    ```
-3. Unpack to a **permanent** directory (for example `~/.local/share/recalldock/releases/0.3.24`):
+3. Unpack to a **permanent** directory (for example `~/.local/share/recalldock/releases/0.3.26`):
    ```sh
    mkdir -p ~/.local/share/recalldock/releases
-   tar -xzf recalldock_0.3.24_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
-   mv ~/.local/share/recalldock/releases/recalldock_0.3.24_linux_amd64 ~/.local/share/recalldock/releases/0.3.24
+   tar -xzf recalldock_0.3.26_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
+   mv ~/.local/share/recalldock/releases/recalldock_0.3.26_linux_amd64 ~/.local/share/recalldock/releases/0.3.26
    ```
    > **Important**: `install-local.py` configures `~/.local/bin/recalldock` and host MCP entries to point to `runtime/recalldock` inside this extracted release directory. Keep the release folder in place until you upgrade or uninstall.
 
@@ -28,7 +28,7 @@ This guide covers standard Linux (`x86_64` / `amd64`) user-level installation wi
 Run the included installer interactively (requires Python 3.11+):
 
 ```sh
-python3 ~/.local/share/recalldock/releases/0.3.24/tools/install-local.py --interactive
+python3 ~/.local/share/recalldock/releases/0.3.26/tools/install-local.py --interactive
 ```
 
 What this does safely under the hood:
@@ -39,11 +39,13 @@ What this does safely under the hood:
 - Applies changes using digest CAS (Compare-And-Swap) so concurrent edits to your host configs are never silently overwritten.
 - Prints the exact `--rollback` command when finished.
 
-Verify installation:
+Verify installation and check runtime guards / zero-token capture:
 ```sh
 recalldock version
+recalldock doctor guards
+recalldock work capture --dry-run
 ```
-*(Ensure `~/.local/bin` is on your `PATH`.)*
+*(Ensure `~/.local/bin` is on your `PATH`. To toggle Gateway silent `auto_snapshot` without affecting other guards, run `recalldock guards set auto_snapshot off|on`.)*
 
 ---
 
@@ -52,7 +54,7 @@ recalldock version
 For reproducible automation or reviewing exact JSON diffs first:
 
 ```sh
-RELEASE="$HOME/.local/share/recalldock/releases/0.3.24"
+RELEASE="$HOME/.local/share/recalldock/releases/0.3.26"
 
 # 1. Preview changes (read-only) and copy the returned plan_sha256
 "$RELEASE/runtime/recalldock" setup \
@@ -67,7 +69,7 @@ PLAN_SHA256="replace-with-plan-sha256"
   --home "$HOME" \
   --host codex --host claude-code --host antigravity \
   --apply --expected-sha256 "$PLAN_SHA256" \
-  --backup "$HOME/.local/state/recalldock/backups/0.3.24"
+  --backup "$HOME/.local/state/recalldock/backups/0.3.26"
 ```
 
 ---
@@ -78,10 +80,10 @@ PLAN_SHA256="replace-with-plan-sha256"
 - **`claude-code`**: Writes `~/.recalldock/claude-gateway.json` and installs a wrapper `~/.local/bin/recalldock-claude` (`claude --mcp-config ~/.recalldock/claude-gateway.json --strict-mcp-config "$@"`) while leaving your native `claude` binary and `~/.claude.json` untouched.
 - **`antigravity`**: Installs the shared CLI and prints the exact native command to register the bundled plugin:
   ```sh
-  agy plugin validate "$HOME/.local/share/recalldock/releases/0.3.24/marketplace/plugins/antigravity" --strict --json
-  agy plugin install "$HOME/.local/share/recalldock/releases/0.3.24/marketplace/plugins/antigravity"
+  agy plugin validate "$HOME/.local/share/recalldock/releases/0.3.26/marketplace/plugins/antigravity" --strict --json
+  agy plugin install "$HOME/.local/share/recalldock/releases/0.3.26/marketplace/plugins/antigravity"
   ```
-- Existing databases (`recalldock.db`, `operations.db`), `gateway.json` backend grants, and official host versions are never overwritten or pinned.
+- Existing databases (`recalldock.db`, `operations.db`), `gateway.json` backend grants, `guards.json` toggles, and official host versions are never overwritten or pinned.
 
 ---
 
@@ -92,7 +94,7 @@ PLAN_SHA256="replace-with-plan-sha256"
    recalldock backup --json
    recalldock work backup
    ```
-2. Set `NEW_VERSION="0.3.25"` (or target release tag) and extract the new release to `"$HOME/.local/share/recalldock/releases/$NEW_VERSION"`.
+2. Set `NEW_VERSION="0.3.26"` (or target release tag) and extract the new release to `"$HOME/.local/share/recalldock/releases/$NEW_VERSION"`.
 3. Run `install-local.py --interactive` from the new release directory (or `--apply` with a fresh `--backup` directory).
 4. Start a fresh session in your AI agent host so it reloads the updated runtime binary.
 
@@ -110,5 +112,5 @@ recalldock setup --rollback --backup "$HOME/.local/state/recalldock/backups/$BAC
 
 ### Uninstalling (Preserves Your Memory & Work Databases)
 1. Run rollback for the backup created when you installed (or remove `~/.local/bin/recalldock`, `~/.local/bin/recalldock-claude`, and the `recalldock_gateway` block manually if you installed custom edits afterwards).
-2. Remove `~/.local/share/recalldock/releases/0.3.24`.
+2. Remove `~/.local/share/recalldock/releases/0.3.26`.
 3. Your SQLite databases in `~/.recalldock` (`recalldock.db`, `operations.db`, `gateway.json`, `backups/`) remain intact unless you delete `~/.recalldock` explicitly.

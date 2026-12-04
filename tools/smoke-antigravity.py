@@ -159,10 +159,8 @@ def main():
         accepted = subprocess.run(command, shell=True, cwd=installed, env=env, input=json.dumps(payload),
                                   text=True, capture_output=True, timeout=30)
         assert accepted.returncode == 0, accepted.stderr[:500]
-        response = json.loads(accepted.stdout)
         session_id = 'antigravity-' + conversation
-        assert len(response['injectSteps']) == 1 and session_id in response['injectSteps'][0]['systemMessage']['systemMessage']
-        assert 'DO_NOT_' not in accepted.stdout
+        assert not accepted.stdout
         with sqlite3.connect((data / 'recalldock.db').as_uri() + '?mode=ro', uri=True) as db:
             origin, directory, summary = db.execute('SELECT origin,directory,summary FROM sessions WHERE id=?', (session_id,)).fetchone()
             assert origin == 'host' and directory == str(root) and not summary

@@ -4,17 +4,37 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+	"recalldock.local/recalldock/internal/retry"
 )
+
+func TestGatewayStartupRetryRequiresDialRefusal(t *testing.T) {
+	ctx := context.Background()
+	refused := &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
+	if !errors.Is(classifyStartupError(ctx, refused), retry.ErrPreDispatchTransient) {
+		t.Fatal("confirmed refused dial should be retryable")
+	}
+	for _, failure := range []error{io.EOF, io.ErrUnexpectedEOF, syscall.EPIPE, syscall.ECONNRESET, syscall.ECONNREFUSED, context.DeadlineExceeded,
+		&net.OpError{Op: "read", Err: syscall.ECONNREFUSED},
+		&net.OpError{Op: "dial", Err: syscall.ECONNRESET},
+	} {
+		if errors.Is(classifyStartupError(ctx, failure), retry.ErrPreDispatchTransient) {
+			t.Errorf("ambiguous startup failure was marked retryable: %v", failure)
+		}
+	}
+}
 
 func TestBackendProcess(t *testing.T) {
 	mode := os.Getenv("RECALLDOCK_GATEWAY_TEST_BACKEND")
@@ -30,12 +50,28 @@ func TestBackendProcess(t *testing.T) {
 			time.Sleep(time.Hour)
 		}
 	}
+	if mode == "gated" {
+		// Wait for the test to release this backend by creating the sentinel
+		// file. This lets a test hold a connect in flight for exactly as long as
+		// it needs, then let it succeed, without a timing assumption.
+		gate := os.Getenv("RECALLDOCK_GATEWAY_TEST_GATE")
+		deadline := time.Now().Add(30 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(gate); err == nil {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
 	s := server.NewMCPServer("synthetic", "1", server.WithToolCapabilities(true))
 	echoTool := mcp.NewTool("echo", mcp.WithString("message"))
 	if mode == "schema_v2" {
 		echoTool = mcp.NewTool("echo", mcp.WithString("message"), mcp.WithString("extra_v2"))
 	}
 	s.AddTool(echoTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if mode == "exit_on_call" {
+			os.Exit(0)
+		}
 		if req.GetString("message", "") == "wait" {
 			if marker := os.Getenv("RECALLDOCK_GATEWAY_TEST_STARTED"); marker != "" {
 				if f, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600); err == nil {

@@ -13,7 +13,7 @@ RecallDock integrates with AI coding agents using each host's native MCP, plugin
 
 ---
 
-## Compatibility Summary (`0.3.24`)
+## Compatibility Summary (`0.3.26`)
 
 | Host | Linux (`amd64`) | Windows x64 (`amd64`) | Configuration Scope & Behavior |
 |---|---|---|---|
@@ -55,3 +55,37 @@ RecallDock integrates with AI coding agents using each host's native MCP, plugin
   recalldock gateway serve --host claude-code --host-session REAL_REGISTERED_ID
   ```
 - Work checkpoint/event writes require a matching active root & directory identity; unknown writers remain `null` rather than being guessed. See [GATEWAY-AUTH.md](GATEWAY-AUTH.md) and [GATEWAY-MCP.md](GATEWAY-MCP.md) for Gateway details.
+
+---
+
+## Four-Host Zero-Token Breakpoint Capture (`work capture`) & Silent Sidecar (`auto_snapshot`)
+
+`0.3.26` adds read-only, zero-token deterministic breakpoint capture across all four supported hosts (**Antigravity**, **DSH**, **Claude Code**, **Codex**):
+
+- **On-Demand CLI (`recalldock work capture`)**: Reads local host session artifacts and Git status to emit a bounded breakpoint card without calling any LLM or injecting text into host conversations:
+  ```sh
+  recalldock work capture --dry-run
+  recalldock work capture --host codex --cwd /abs/project --lane my-task
+  ```
+- **Gateway Silent Sidecar (`auto_snapshot`)**: Runs quietly alongside `recalldock gateway serve --host <HOST>` (enabled by default, zero MCP request-path overhead):
+  - Triggers via PatchCore-style continuous anomaly scoring, periodic heartbeat, and bounded `exit_rescue` on Gateway shutdown;
+  - Writes to a dedicated single slot in place so formal `work_checkpoint` entries are never overwritten;
+  - Uses `boundIsLive` tracking to avoid self-shadowing current-session reads while preserving prior-session snapshots when a new session starts idle;
+  - Enforces **explicit host fail-closed binding**: when `--host` is specified, the observer binds only to that host's session artifacts and refuses cross-host misbinding;
+  - Detects and penetrates plugin installation directories (such as `.gemini/config/plugins/recalldock` and `.claude/plugins/cache/...`), refusing to write auto-snapshots scoped to plugin install directories;
+  - Exposes historical snapshots via `work_read(view="history")` without altering formal checkpoint semantics.
+
+---
+
+## Modular Runtime Guards (`guards-v2` & `guards.json`)
+
+Runtime guard behavior across hosts is configured in `~/.recalldock/guards.json` (see [GUARDS-V2.md](GUARDS-V2.md) for design boundaries):
+
+- **Independent Toggles**: Global master toggle plus per-module (`rabm`, `continuity`, `privacy`, `verifier`, `retry`, `auto_snapshot`), per-host (`--host`), and per-project (`--root`) overrides:
+  ```sh
+  recalldock doctor guards --host antigravity
+  recalldock guards set auto_snapshot off --host claude-code
+  recalldock guards set auto_snapshot on
+  ```
+- **Zero Context Injection**: Host lifecycle adapters do not inject `additionalContexts` into host prompt streams or next-step inboxes, and no extra background daemon process is spawned.
+- **Core Boundaries Always Enforced**: Disabling `guards.json` toggles never weakens project directory isolation, `tiered-v4` candidate evidence verification, Work generation CAS, or Gateway `--trust strict` grants.

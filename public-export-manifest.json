@@ -20,6 +20,7 @@
     "cmd/**",
     "docs/GATEWAY-AUTH.md",
     "docs/GATEWAY-MCP.md",
+    "docs/GUARDS-V2.md",
     "docs/HOST-ADAPTERS.md",
     "docs/INSTALLATION.md",
     "docs/LOCAL-QUICKSTART.md",
@@ -45,6 +46,7 @@
     "PLAN-CHECKLIST.md",
     "docs/ACCEPTANCE-0323.md",
     "docs/CORE-COMPLETION.md",
+    "docs/GUARDS-V2-VALIDATION.md",
     "docs/NEXT-ARCHITECTURE.md",
     "docs/REVISION-HISTORY.md"
   ]

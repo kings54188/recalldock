@@ -40,7 +40,7 @@ func TestHostEventCodexSubagentStartUsesNativeAgentID(t *testing.T) {
 	if err := runHostEvent(cfg, []string{"codex"}, bytes.NewReader(event), &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), `"hookEventName":"SubagentStart"`) || !strings.Contains(out.String(), "codex-synthetic-child") || strings.Contains(out.String(), "DO_NOT_STORE") {
+	if out.Len() != 0 {
 		t.Fatalf("subagent context: %s", out.String())
 	}
 	s, err = store.New(cfg)
@@ -122,7 +122,7 @@ func TestHostEventMetadataOnly(t *testing.T) {
 	if err := runHostEvent(cfg, []string{"codex"}, bytes.NewReader(event("SessionStart", nested)), &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.Len() > 512 || strings.Contains(out.String(), "DO_NOT_STORE") || !strings.Contains(out.String(), "codex-synthetic-test") {
+	if out.Len() != 0 {
 		t.Fatalf("bad context: %s", out.String())
 	}
 	out.Reset()
@@ -228,27 +228,10 @@ func TestHostEventLeavesMemoryRetrievalToAgent(t *testing.T) {
 	if err := runHostEvent(cfg, []string{"claude-code"}, bytes.NewReader(event), &out); err != nil {
 		t.Fatal(err)
 	}
-	var payload struct {
-		HookSpecificOutput struct {
-			AdditionalContext string `json:"additionalContext"`
-		} `json:"hookSpecificOutput"`
+	if out.Len() != 0 {
+		t.Fatalf("startup modified the prompt: %q", out.String())
 	}
-	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
-		t.Fatal(err)
-	}
-	context := payload.HookSpecificOutput.AdditionalContext
-	if strings.Contains(context, "bounded decision alpha") || strings.Contains(context, "bounded decision beta") {
-		t.Fatalf("startup loaded knowledge without a task: %s", context)
-	}
-	if !strings.Contains(context, "Work root "+root) || !strings.Contains(context, "only when useful") {
-		t.Fatalf("startup omitted exact scope or optional-use guidance: %s", context)
-	}
-	if strings.Contains(context, "DO_NOT_STORE") {
-		t.Fatal("hook leaked private prompt data")
-	}
-	if len(context) > 1024 {
-		t.Fatalf("metadata context is not bounded: %d bytes", len(context))
-	}
+
 	s, err = store.New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -531,17 +514,16 @@ func TestHostEventAntigravitySessionStart(t *testing.T) {
 	if err := runHostEvent(cfg, []string{"antigravity", "--auto-project", "--event", "SessionStart"}, bytes.NewReader(body), &out); err != nil {
 		t.Fatalf("antigravity host-event failed: %v", err)
 	}
-	var resp struct {
-		InjectSteps []struct {
-			SystemMessage struct {
-				SystemMessage string `json:"systemMessage"`
-			} `json:"systemMessage"`
-		} `json:"injectSteps"`
+	if out.Len() != 0 {
+		t.Fatalf("unexpected hook output: %q", out.String())
 	}
-	if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
-		t.Fatalf("invalid injectSteps json: %v (%s)", err, out.String())
+	s, err = store.New(cfg)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(resp.InjectSteps) != 1 || !strings.Contains(resp.InjectSteps[0].SystemMessage.SystemMessage, "antigravity-conv-123") {
-		t.Fatalf("unexpected injectSteps output: %s", out.String())
+	defer s.Close()
+	session, err := s.GetSession("antigravity-conv-123")
+	if err != nil || session.Directory != root || session.Origin != store.SessionOriginHost {
+		t.Fatalf("lifecycle registration: %+v, %v", session, err)
 	}
 }

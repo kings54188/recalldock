@@ -193,18 +193,13 @@ func TestGatewayMatrixLiveAddRemoveAndLeaseCleanupWithoutRestart(t *testing.T) {
 	if callAlpha.IsError {
 		t.Fatal(schemaText(t, callAlpha))
 	}
-	var leaseInfo struct {
-		Gateway struct {
-			Lease string `json:"lease"`
-		} `json:"recalldock_gateway"`
+	if callAlpha.Meta == nil || len(callAlpha.Content) != 1 {
+		t.Fatalf("expected native content and lease metadata, got %+v", callAlpha)
 	}
-	if len(callAlpha.Content) < 2 {
-		t.Fatalf("expected lease block, got %+v", callAlpha.Content)
+	alphaLeaseToken, _ := callAlpha.Meta.AdditionalFields["recalldock_lease"].(string)
+	if alphaLeaseToken == "" {
+		t.Fatal("missing alpha lease token")
 	}
-	if err := json.Unmarshal([]byte(callAlpha.Content[len(callAlpha.Content)-1].(mcp.TextContent).Text), &leaseInfo); err != nil || leaseInfo.Gateway.Lease == "" {
-		t.Fatalf("missing lease token: %v", callAlpha.Content)
-	}
-	alphaLeaseToken := leaseInfo.Gateway.Lease
 
 	// Add and discover "beta" WITHOUT restarting the live gateway client.
 	registerTestBackend(t, pool, dir, "beta", "normal", true)
@@ -221,12 +216,13 @@ func TestGatewayMatrixLiveAddRemoveAndLeaseCleanupWithoutRestart(t *testing.T) {
 	if callBeta.IsError || !strings.Contains(schemaText(t, callBeta), "beta-ok") {
 		t.Fatalf("live gateway failed calling newly added beta: %s", schemaText(t, callBeta))
 	}
-	var betaLeaseInfo struct {
-		Gateway struct {
-			Lease string `json:"lease"`
-		} `json:"recalldock_gateway"`
+	if callBeta.Meta == nil || len(callBeta.Content) != 1 {
+		t.Fatalf("expected native content and beta lease metadata, got %+v", callBeta)
 	}
-	_ = json.Unmarshal([]byte(callBeta.Content[len(callBeta.Content)-1].(mcp.TextContent).Text), &betaLeaseInfo)
+	betaLeaseToken, _ := callBeta.Meta.AdditionalFields["recalldock_lease"].(string)
+	if betaLeaseToken == "" {
+		t.Fatal("missing beta lease token")
+	}
 
 	// Simulate an external CLI `gateway remove` removing "alpha" from gateway.json on disk + ops catalog.
 	if err := pool.Update(func(r *Registry) error {
@@ -265,7 +261,7 @@ func TestGatewayMatrixLiveAddRemoveAndLeaseCleanupWithoutRestart(t *testing.T) {
 	inFlightDone := make(chan *mcp.CallToolResult, 1)
 	go func() {
 		inFlightDone <- schemaCall(t, ctx, c, "tools_call", map[string]any{
-			"server": "beta", "tool": "echo", "root": root, "lease": betaLeaseInfo.Gateway.Lease,
+			"server": "beta", "tool": "echo", "root": root, "lease": betaLeaseToken,
 			"arguments": map[string]any{"message": "wait"},
 		})
 	}()
@@ -287,7 +283,7 @@ func TestGatewayMatrixLiveAddRemoveAndLeaseCleanupWithoutRestart(t *testing.T) {
 		t.Fatalf("in-flight call crashed when removed cleanly: %s", schemaText(t, res))
 	}
 	afterRemove := schemaCall(t, ctx, c, "tools_call", map[string]any{
-		"server": "beta", "tool": "echo", "root": root, "lease": betaLeaseInfo.Gateway.Lease,
+		"server": "beta", "tool": "echo", "root": root, "lease": betaLeaseToken,
 		"arguments": map[string]any{"message": "after-remove"},
 	})
 	if !afterRemove.IsError || !strings.Contains(schemaText(t, afterRemove), "approval_required") {

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"recalldock.local/recalldock/internal/guard"
 	"strconv"
 	"strings"
 
@@ -19,11 +21,14 @@ func cmdWorklog(args []string) {
 
 func runWork(args []string) error {
 	if len(args) == 0 {
-		return errors.New("work requires find, read, checkpoint, append, history, import-ledger, export-ledger, doctor or backup")
+		return errors.New("work requires find, read, checkpoint, append, history, capture, import-ledger, export-ledger, doctor or backup")
 	}
 	sub := args[0]
+	if sub == "capture" {
+		return runWorkCapture(args[1:])
+	}
 	allowed := map[string]bool{}
-	for _, key := range []string{"--root", "--lane", "--mode", "--input", "--expected", "--generation", "--before", "--limit", "--query", "--after", "--order", "--status", "--recorded-root", "--expected-sha256", "--output"} {
+	for _, key := range []string{"--root", "--cwd", "--lane", "--mode", "--input", "--expected", "--generation", "--before", "--limit", "--query", "--after", "--order", "--status", "--recorded-root", "--expected-sha256", "--output"} {
 		allowed[key] = true
 	}
 	values := map[string]string{}
@@ -47,7 +52,7 @@ func runWork(args []string) error {
 		values[key] = args[i]
 	}
 	valid := map[string]string{
-		"find": "--root --query --after --limit --order --status", "status": "--root --lane --mode --full --generation", "read": "--root --lane --mode --generation --full --event",
+		"find": "--root --query --after --limit --order --status", "status": "--root --lane --mode --full --generation", "read": "--root --cwd --lane --mode --generation --full --event",
 		"checkpoint": "--root --lane --expected --input", "append": "--root --lane --expected --input",
 		"history": "--root --lane --before --limit", "import-ledger": "--root --lane --input --recorded-root --expected-sha256 --apply",
 		"export-ledger": "--root --lane --output", "doctor": "", "backup": "",
@@ -77,6 +82,12 @@ func runWork(args []string) error {
 		return errors.New("status must be active, blocked, completed, archived or all")
 	}
 	root, lane := values["--root"], values["--lane"]
+	if cwdVal, hasCWD := values["--cwd"]; hasCWD {
+		if _, hasRoot := values["--root"]; hasRoot {
+			return errors.New("choose --root or --cwd, not both")
+		}
+		root = cwdVal
+	}
 	if sub != "doctor" && sub != "backup" {
 		if !filepath.IsAbs(root) {
 			return fmt.Errorf("--root must be an absolute path: got %q", root)
@@ -218,9 +229,17 @@ func runWork(args []string) error {
 			}
 		}
 	case "checkpoint":
-		snap, err = s.Save(root, lane, numbers["--expected"], cp)
+		snap, err = guard.CommitWork(context.Background(), dir, "", "", root, lane, cp.Status, func(ctx context.Context) (opsstore.Snapshot, error) {
+			return s.SaveContext(ctx, root, lane, numbers["--expected"], cp)
+		})
 	case "append":
-		snap, err = s.Append(root, lane, numbers["--expected"], appendInput.Event, appendInput.Patch)
+		var status string
+		if appendInput.Patch.Status != nil {
+			status = *appendInput.Patch.Status
+		}
+		snap, err = guard.CommitWork(context.Background(), dir, "", "", root, lane, status, func(ctx context.Context) (opsstore.Snapshot, error) {
+			return s.AppendContext(ctx, root, lane, numbers["--expected"], appendInput.Event, appendInput.Patch)
+		})
 	case "import-ledger":
 		snap, err = s.ImportLedger(root, lane, ledger, values["--expected-sha256"])
 	case "export-ledger":

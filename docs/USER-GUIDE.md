@@ -16,19 +16,21 @@
 
 | 项 | 位置 / 值 |
 | --- | --- |
-| 已安装版本 | `0.3.20`（tag `v0.3.20`）；`0.3.19`/`0.3.18`/`0.3.17`/`0.3.16`/`0.3.15`/`0.3.14`/`0.3.13`/`0.3.12`/`0.3.11`/`0.3.10`/`0.3.9`/`0.3.8`/`0.3.7`/`0.3.6`/`0.3.5`/`0.3.4`/`0.3.3`/`0.3.2` 保留在 `releases/` 可回滚 |
-| 启动器 | `~/.local/bin/recalldock` → `~/.local/share/recalldock/releases/0.3.20/runtime/recalldock` |
+| 已安装版本 | `0.3.26`（tag `v0.3.26`）；历史版本保留在 `~/.local/share/recalldock/releases/` 可回滚 |
+| 启动器 | `~/.local/bin/recalldock` → `~/.local/share/recalldock/releases/0.3.26/runtime/recalldock` |
 | 长期知识库 | `~/.recalldock/recalldock.db`（SQLite，唯一主数据） |
 | 进度账本 | `~/.recalldock/operations.db`（只存任务进度，不是记忆库） |
+| 护栏配置 | `~/.recalldock/guards.json`（模块/宿主/项目级运行期护栏与 `auto_snapshot` 开关） |
 | 备份目录 | `~/.recalldock/backups/`、`~/.recalldock/operations-backups/` |
-| 宿主配置 | Codex：`~/.codex/config.toml`；Claude：`~/.recalldock/claude-gateway.json`；DSH：`~/.dsh/cordis.patch.yml` + `~/.dsh/profiles/web/cordis.patch.yml` |
+| 宿主配置 | Codex：`~/.codex/config.toml`；Claude：`~/.recalldock/claude-gateway.json`；Antigravity：原生插件目录；DSH：`~/.dsh/cordis.patch.yml` |
 | 网关注册表 | `~/.recalldock/gateway.json` |
 | 操作界面 | `recalldock ui`（本机网页，127.0.0.1:7438）、`recalldock tui`（终端） |
 
-先确认版本：
+先确认版本与护栏状态：
 
 ```sh
-recalldock --version          # 期望：recalldock 0.3.20
+recalldock version            # 期望：recalldock 0.3.26
+recalldock doctor guards      # 只读检查各护栏模块与宿主挂载状态
 ```
 
 > 仓库源码里的 `./recalldock` 是调用 `bin/recalldock.bin` 的启动脚本；验证源码时不要和 `PATH` 里已安装的 `recalldock` 混淆。
@@ -440,6 +442,59 @@ work_read {"root":"/absolute/project","lane":"my-task","view":"event","generatio
 
 `0.3.20` 写入可返回 `writer.host/host_session_id/gateway_session_id`，这些是可信进程记录的来源，不是模型输入字段。普通 gateway 仅能确认自己的实例（及操作人选择的 host）；未绑定的宿主 session、旧记录缺 writer 时明确视为未知。最新 writer 也不等于“谁正在写”，不按 updated_at 猜会话；宿主绑定限制见第 9 节与 [HOST-ADAPTERS.md](HOST-ADAPTERS.md)。
 
+### 6.1 四宿主零 Token 确定性断点快照（`work capture`）与静默旁路（`auto_snapshot`）
+
+`0.3.26` 新增面向 **Antigravity / DSH / Claude Code / Codex** 四宿主的零 Token 确定性断点快照能力，不调用模型、不消耗 Token、不向宿主上下文注入任何消息：
+
+```sh
+# 预览当前目录的确定性断点快照卡片（只读，不写入 operations.db）
+recalldock work capture --dry-run
+
+# 显式指定宿主、工作目录、任务线或字符上限并落盘
+recalldock work capture --host auto --cwd /path/to/my-app --lane my-task --max-chars 1600
+recalldock work capture --host codex --dry-run --json
+```
+
+- **可选参数**：`--host auto|antigravity|dsh|claude-code|codex`（默认 `auto`）、`--cwd ABS_PATH`、`--lane LANE`、`--max-chars N`、`--dry-run`、`--json`。
+- **Gateway 静默旁路（`auto_snapshot`）**：`recalldock gateway serve` 默认在后台旁路启用 `auto_snapshot`，结合 PatchCore 风格连续异常打分、周期心跳与有界 `exit_rescue` 在关键断点自动落盘：
+  - 写入独立的单槽位并就地覆写，**绝不覆盖**操作人或 Agent 显式写入的 formal checkpoint；
+  - 通过 `boundIsLive` 区分当前活跃会话与历史快照，避免当前会话自遮蔽，也避免新空会话误排除上一轮有效快照；
+  - 自动穿透并拦截插件安装目录（如 `.gemini/config/plugins/recalldock`、`.claude/plugins/cache/...`），不在插件目录生成误报快照；
+  - 显式 `--host` 采用 fail-closed 绑定，不跨宿主误绑其他宿主的会话文件；
+  - 历史快照可通过 `work_read(view="history")` 查看，不干扰正式 checkpoint 读面。
+- **独立开关**：随时通过 `recalldock guards set auto_snapshot off|on` 全局、按宿主（`--host`）或按项目（`--root`）控制。
+
+### 6.2 运行期护栏（`guards-v2` 与 `guards.json`）
+
+`0.3.26` 将运行期护栏模块化为 `guards-v2`（设计决策与运行边界见 [GUARDS-V2.md](GUARDS-V2.md)），配置保存在 `~/.recalldock/guards.json`（`0600` 原子写入），无需新增常驻进程，也不向宿主消息队列注入 `additionalContexts`：
+
+```sh
+# 只读查看各护栏模块、宿主挂载与作用域状态（不自动建库或目录）
+recalldock doctor guards
+recalldock doctor guards --root /path/to/my-app --lane my-task --json
+recalldock doctor guards --host dsh
+
+# 总开关与重置
+recalldock guards enable
+recalldock guards disable
+recalldock guards reset
+
+# 按模块、宿主或项目目录独立开关
+recalldock guards set auto_snapshot off
+recalldock guards set auto_snapshot on --host antigravity
+recalldock guards set privacy warn --root /path/to/my-app
+recalldock guards set continuity strict
+recalldock guards set rabm off
+recalldock guards set verifier on
+recalldock guards set retry on
+
+# 清理过期运行态文件（先 --dry-run 预览）
+recalldock doctor guards --gc --dry-run
+```
+
+- 支持的模块：`rabm`（默认 `off`）、`continuity`（默认 `strict`）、`privacy`（默认 `warn`）、`verifier`（默认 `on`）、`retry`（默认 `on`）、`auto_snapshot`（默认 `on`）。
+- 关闭 `guards` 总开关不会削弱核心安全边界：项目目录隔离、`tiered-v4` 准入、Work generation CAS 与 Gateway `--trust strict` 仍保持生效。
+
 ---
 
 ## 7. 备份与恢复
@@ -569,8 +624,8 @@ recalldock gateway serve --host claude-code --host-session REAL_REGISTERED_ID
 
 | 宿主 | 配置文件 | 期望内容 |
 | --- | --- | --- |
-| 共享 CLI | `~/.local/bin/recalldock` | 指向 `releases/0.3.19/runtime/recalldock` |
-| Codex | `~/.codex/config.toml` → `[mcp_servers."recalldock_gateway"]` | `command=…/0.3.19/runtime/recalldock`，`args=["gateway","serve","--host","codex"]` |
+| 共享 CLI | `~/.local/bin/recalldock` | 指向 `releases/0.3.26/runtime/recalldock` |
+| Codex | `~/.codex/config.toml` → `[mcp_servers."recalldock_gateway"]` | `command=…/0.3.26/runtime/recalldock`，`args=["gateway","serve","--host","codex"]` |
 | Claude Code | 原生 `~/.local/bin/claude` symlink + RecallDock 插件 | 普通 `claude` 由原生配置/插件加载；`recalldock-claude` 显式加载 `~/.recalldock/claude-gateway.json` 并保留严格 MCP 模式 |
 | DSH | `~/.dsh/cordis.patch.yml` 的 `# BEGIN/END RECALLDOCK GATEWAY` 管理块 | 同一个 gateway 命令（`--host dsh`） |
 
@@ -823,12 +878,15 @@ recalldock candidates list --all
 recalldock candidates approve CAND --expected SHA --reason "..."
 recalldock candidates policy --all --mode checked
 
-# 进度
+# 进度与断点快照
 recalldock work find --root /abs
 recalldock work status --root /abs --lane L
 recalldock work checkpoint --root /abs --lane L --expected N --input cp.json
+recalldock work capture --dry-run
 
-# 维护
+# 护栏与维护
+recalldock doctor guards
+recalldock guards set auto_snapshot off|on
 recalldock backup --json
 recalldock work backup
 recalldock doctor --json

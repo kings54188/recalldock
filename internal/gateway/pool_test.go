@@ -199,7 +199,7 @@ func TestCallTimeoutNeverRetriesAndLeaseExpires(t *testing.T) {
 	go func() { _, _, err := p.Call(ctx, req); done <- err }()
 	deadline = time.Now().Add(5 * time.Second)
 	for {
-		if _, err := os.Stat(marker); err == nil {
+		if body, err := os.ReadFile(marker); err == nil && strings.Contains(string(body), "started\n") {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -212,7 +212,7 @@ func TestCallTimeoutNeverRetriesAndLeaseExpires(t *testing.T) {
 		t.Fatalf("timeout incorrectly classified: %v", err)
 	}
 	if body, err := os.ReadFile(marker); err != nil || strings.Count(string(body), "started\n") != 1 {
-		t.Fatal("business request was retried")
+		t.Fatalf("expected one dispatch marker after cancellation, got %q (%v)", body, err)
 	}
 }
 

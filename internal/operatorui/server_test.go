@@ -228,6 +228,9 @@ func TestUITokenAndCookieAuth(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("token entry: %d", rec.Code)
 	}
+	if rec.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Fatal("token redirect must suppress the referrer")
+	}
 	if loc := rec.Header().Get("Location"); strings.Contains(loc, "token") {
 		t.Fatalf("redirect leaks the token: %q", loc)
 	}
@@ -238,6 +241,9 @@ func TestUITokenAndCookieAuth(t *testing.T) {
 	rec = do(ui, "GET", "/", "", map[string]string{"Cookie": cookie[0].String()})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("cookie auth: %d", rec.Code)
+	}
+	if rec.Header().Get("Referrer-Policy") != "same-origin" {
+		t.Fatal("authenticated loopback forms must retain their same-origin header")
 	}
 }
 

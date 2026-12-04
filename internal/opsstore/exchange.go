@@ -2,6 +2,7 @@ package opsstore
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -84,7 +85,7 @@ func (s *Store) ImportLedger(root, lane string, ledger LedgerImport, expectedSHA
 	if len(expectedSHA256) != 64 || expectedSHA256 != ledger.SHA256 || ledger.Generation < 1 {
 		return Snapshot{}, errors.New("ledger digest changed or missing explicit expected SHA256")
 	}
-	return s.save(root, lane, 0, ledger.Generation, ledger.Checkpoint)
+	return s.save(context.Background(), root, lane, 0, ledger.Generation, ledger.Checkpoint)
 }
 
 func (s *Store) ExportLedger(root, lane, output string) (string, error) {
@@ -129,23 +130,29 @@ func EncodeTasks(page TaskPage, history bool) ([]byte, error) {
 		if n == 0 && len(page.Tasks) > 0 {
 			return nil, ErrBudget
 		}
-		selected := page
-		selected.Tasks = page.Tasks[:n]
-		selected.HasMore = page.HasMore || n < len(page.Tasks)
-		selected.After, selected.Before = "", 0
-		if selected.HasMore && n > 0 {
-			if history {
-				selected.Before = selected.Tasks[n-1].Generation
-			} else {
-				selected.After = taskCursor(selected.Tasks[n-1], selected.Order)
+		for m := len(page.DeterministicSnapshots); m >= 0; m-- {
+			selected := page
+			selected.Tasks = page.Tasks[:n]
+			if m < len(page.DeterministicSnapshots) {
+				selected.DeterministicSnapshots = page.DeterministicSnapshots[:m]
 			}
-		}
-		body, err := encode(selected, "l0", SummaryLimit, n < len(page.Tasks))
-		if err == nil {
-			return body, nil
-		}
-		if !errors.Is(err, ErrBudget) {
-			return nil, err
+			selected.HasMore = page.HasMore || n < len(page.Tasks)
+			selected.After, selected.Before = "", 0
+			if selected.HasMore && n > 0 {
+				if history {
+					selected.Before = selected.Tasks[n-1].Generation
+				} else {
+					selected.After = taskCursor(selected.Tasks[n-1], selected.Order)
+				}
+			}
+			truncated := n < len(page.Tasks) || m < len(page.DeterministicSnapshots)
+			body, err := encode(selected, "l0", SummaryLimit, truncated)
+			if err == nil {
+				return body, nil
+			}
+			if !errors.Is(err, ErrBudget) {
+				return nil, err
+			}
 		}
 	}
 	return nil, ErrBudget

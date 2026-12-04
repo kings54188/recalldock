@@ -117,6 +117,31 @@ func cjkIndexText(value string) string {
 	return out.String()
 }
 
+// englishStopWords are high-frequency function words that carry no retrieval
+// signal on their own. They are dropped from query terms because a natural
+// question such as "what is our session token cache ttl" was being ANDed as
+// seven required terms, including "what", "is" and "our" — which appear nowhere
+// in the stored decision, so the correct memory scored no match at all.
+//
+// The list is deliberately small and closed. It covers the words that appear in
+// questions and connectives but essentially never distinguish one memory from
+// another; it is not a general natural-language stemmer, and adding domain words
+// here would start suppressing real signal.
+var englishStopWords = map[string]bool{
+	"a": true, "an": true, "the": true,
+	"is": true, "are": true, "was": true, "were": true, "be": true, "been": true, "being": true,
+	"do": true, "does": true, "did": true, "done": true,
+	"what": true, "which": true, "who": true, "whom": true, "whose": true,
+	"when": true, "where": true, "why": true, "how": true,
+	"i": true, "we": true, "you": true, "our": true, "my": true, "your": true, "their": true,
+	"it": true, "its": true, "this": true, "that": true, "these": true, "those": true,
+	"and": true, "or": true, "but": true, "if": true, "then": true, "than": true,
+	"of": true, "to": true, "in": true, "on": true, "at": true, "by": true,
+	"for": true, "with": true, "from": true, "as": true, "about": true,
+	"can": true, "could": true, "should": true, "would": true, "will": true,
+	"please": true, "tell": true, "me": true, "us": true,
+}
+
 func literalQueryTerms(query string) (terms, ignored []string) {
 	seen := map[string]bool{}
 	var run []rune
@@ -132,6 +157,12 @@ func literalQueryTerms(query string) (terms, ignored []string) {
 			case "的", "了", "是", "在", "不", "和":
 				ignored = append(ignored, term)
 			default:
+				if !han && englishStopWords[term] {
+					// Reported as ignored rather than silently dropped, so a caller
+					// can see which words the query was reduced to.
+					ignored = append(ignored, term)
+					break
+				}
 				terms = append(terms, term)
 			}
 		}
@@ -186,25 +217,53 @@ func matchesQueryGroups(text string, groups [][]string, mode string) bool {
 func cjkSearchExpression(groups [][]string, matchMode string) string {
 	alternatives := make([]string, 0, len(groups))
 	for _, group := range groups {
-		phrases := make([]string, 0, len(group))
+		parts := make([]string, 0, len(group))
 		for _, term := range group {
-			runes := []rune(term)
-			if containsHan(term) && len(runes) > 2 {
-				grams := make([]string, 0, len(runes)-1)
-				for i := 0; i+2 <= len(runes); i++ {
-					grams = append(grams, string(runes[i:i+2]))
-				}
-				term = strings.Join(grams, " ")
-			}
-			phrases = append(phrases, `"`+strings.ReplaceAll(term, `"`, `""`)+`"`)
+			parts = append(parts, cjkTermExpression(term))
 		}
-		alternatives = append(alternatives, "("+strings.Join(phrases, " AND ")+")")
+		// A group is one whitespace-delimited fragment of the query, so its terms
+		// must all match.
+		alternatives = append(alternatives, "("+strings.Join(parts, " AND ")+")")
 	}
 	joiner := " AND "
 	if matchMode == "any" {
 		joiner = " OR "
 	}
 	return strings.Join(alternatives, joiner)
+}
+
+// cjkTermExpression turns one query term into an FTS expression.
+//
+// The CJK index (see cjkIndexText) stores every 2- and 3-gram of each
+// contiguous Han run, and runs are split at punctuation and at script changes.
+// A query term that spans such a break therefore cannot be matched as one
+// continuous sequence: 数据库，备份 in the stored text indexes 数据/据库/数据库
+// and 备份, but never the crossing pair 库备. Requiring the whole bigram chain
+// then fails while either word alone matches, which is a real retrieval failure
+// for natural compounds.
+//
+// So for runs longer than two characters the expression is: all boundary grams
+// required, interior grams as alternatives. Short runs keep the strict
+// conjunctive form, so precision for ordinary two-character words is unchanged.
+func cjkTermExpression(term string) string {
+	runes := []rune(term)
+	if !containsHan(term) || len(runes) <= 2 {
+		return `"` + strings.ReplaceAll(term, `"`, `""`) + `"`
+	}
+	grams := make([]string, 0, len(runes)-1)
+	for i := 0; i+2 <= len(runes); i++ {
+		grams = append(grams, string(runes[i:i+2]))
+	}
+	if len(grams) <= 2 {
+		return `(` + strings.Join(quotedPhrases(grams), " AND ") + `)`
+	}
+	interior := grams[1 : len(grams)-1]
+	parts := []string{
+		`"` + strings.ReplaceAll(grams[0], `"`, `""`) + `"`,
+		`(` + strings.Join(quotedPhrases(interior), " OR ") + `)`,
+		`"` + strings.ReplaceAll(grams[len(grams)-1], `"`, `""`) + `"`,
+	}
+	return `(` + strings.Join(parts, " AND ") + `)`
 }
 
 func (s *Store) searchCJKPreview(query string, opts SearchOptions, limit int) ([]SearchResult, error) {
@@ -408,4 +467,13 @@ func (s *Store) searchCJKRanked(query string, opts SearchOptions, limit int) ([]
 		return nil, err
 	}
 	return results, nil
+}
+
+// quotedPhrases wraps each value in an FTS phrase, escaping embedded quotes.
+func quotedPhrases(values []string) []string {
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		out = append(out, `"`+strings.ReplaceAll(value, `"`, `""`)+`"`)
+	}
+	return out
 }

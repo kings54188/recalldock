@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -16,11 +17,13 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
+	"recalldock.local/recalldock/internal/retry"
 )
 
 const FrameLimit = 8 << 20
@@ -187,7 +190,7 @@ func connect(ctx context.Context, runtime Runtime, root string) (*connection, er
 	})
 	if err := c.client.Start(life); err != nil {
 		c.Close()
-		return nil, ErrUnavailable
+		return nil, classifyStartupError(ctx, err)
 	}
 	_, err := c.client.Initialize(ctx, mcp.InitializeRequest{Params: mcp.InitializeParams{ProtocolVersion: mcp.LATEST_PROTOCOL_VERSION, ClientInfo: mcp.Implementation{Name: "recalldock-gateway", Version: "1"}}})
 	if err != nil {
@@ -195,6 +198,16 @@ func connect(ctx context.Context, runtime Runtime, root string) (*connection, er
 		return nil, ErrUnavailable
 	}
 	return c, nil
+}
+
+// Only a confirmed refusal before establishing the startup connection is safe.
+// Errors during initialize and later exchanges may follow writes to the peer.
+func classifyStartupError(ctx context.Context, err error) error {
+	var op *net.OpError
+	if ctx.Err() == nil && errors.As(err, &op) && op.Op == "dial" && errors.Is(op.Err, syscall.ECONNREFUSED) {
+		return fmt.Errorf("%w: %w", ErrUnavailable, retry.ErrPreDispatchTransient)
+	}
+	return ErrUnavailable
 }
 
 // Resolve against the environment the child will actually receive. LookPath

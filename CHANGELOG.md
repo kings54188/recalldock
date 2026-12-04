@@ -4,6 +4,21 @@
 
 版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
 
+## 0.3.26 — 2026-12-04（四宿主确定性断点快照、静默旁路 `auto_snapshot` 与 `guards-v2` 模块化护栏）
+
+- **feat(workcapture):** 新增四宿主（Antigravity / DSH / Claude Code / Codex）零 Token 确定性断点快照（`recalldock work capture`）。通过只读解析本机宿主会话记录与 Git 状态生成结构化任务卡片，不调用模型、不消耗 Token、不向宿主上下文注入消息；支持 `--host auto|antigravity|dsh|claude-code|codex`、`--cwd`、`--lane`、`--max-chars`、`--dry-run` 与 `--json`。
+- **feat(gateway/auto_snapshot):** Gateway（`recalldock gateway serve`）新增默认启用的静默旁路 `auto_snapshot`：
+  - 基于 PatchCore 风格连续异常打分、周期心跳与有界 `exit_rescue` 触发自动断点快照，对 MCP 请求主路径零干扰；
+  - 写入单槽位就地覆写（`auto_snapshot` 独立槽位），绝不覆盖操作人或 Agent 写入的 formal checkpoint；
+  - 引入 `boundIsLive` 判定，防止当前会话刚产生的快照自遮蔽历史记录，也避免新空会话误排除上一轮有效快照；
+  - 支持插件安装目录（如 `.gemini/config/plugins/recalldock`、`.claude/plugins/cache/...`）CWD 穿透与硬拦截，避免在插件目录误建快照；
+  - `work_read(view="history")` 支持查看历史断点快照，`work_read` 正常恢复路径保持与 formal checkpoint 边界清晰；
+  - 显式 `--host` 严格采用 fail-closed 绑定策略，杜绝跨宿主误绑会话文件。
+- **feat(guards-v2):** 新增模块化运行期护栏（`guards-v2`，设计决策见 [docs/GUARDS-V2.md](docs/GUARDS-V2.md)）：
+  - 通过 `~/.recalldock/guards.json` 提供总开关及逐模块（`rabm`、`continuity`、`privacy`、`verifier`、`retry`、`auto_snapshot`）、逐宿主、逐项目独立配置，可通过 `recalldock guards enable|disable|reset` 与 `recalldock guards set <module> <value> [--host HOST] [--root ABS_PATH]` 管理；
+  - 新增只读诊断 `recalldock doctor guards [--json] [--root ABS_PATH] [--lane LANE] [--host HOST] [--gc [--dry-run]]`，精准区分配置意图、宿主挂载状态与实际运行边界；
+  - 零新增常驻守护进程，不向宿主消息队列注入 `additionalContexts`。
+
 ## 0.3.25 — 2026-11-24（Windows DSH 安装适配与 FTS 迁移可靠性修复）
 
 - **fix(store):** `migrateFTSTopicKey` 的“是否已完成”判据此前只检查 FTS 索引是否带有 `topic_key` 列。若重建在 `CREATE VIRTUAL TABLE` 之后、回填 `INSERT` 与三个触发器之前中断，该判据即判定完成，于是写操作不再进入索引、检索静默漏数据且不报错。SQLite 不会把多语句 `Exec` 视为原子（实测中途失败时先执行的 `DROP TABLE` 已提交），因此半迁移状态无法被下一次运行修复。判据现要求 `topic_key` 列 **且** 三个同步触发器齐全，重建本身包在单个事务内，失败不会提交已执行的 DDL，可安全重试。行数一致性被明确排除在外：该索引是 external-content 投影，软删除会合理保留已索引行，若以 `indexed == live` 为判据会在每次打开时重建整个索引。

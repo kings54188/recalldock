@@ -113,6 +113,7 @@ type page struct {
 	RefineUpdated          bool
 	RefineAbsorbed         int
 	RefineFailures         []refineFailureView
+	Guards                 *guardsView
 }
 
 // archivedGroup is one project's archived index; the "all projects" view
@@ -283,6 +284,12 @@ func New(opts Options) (*Server, error) {
 	s.mux.HandleFunc("POST /candidates/{id}/reject", s.handleReject)
 	s.mux.HandleFunc("GET /projects", s.handleProjects)
 	s.mux.HandleFunc("GET /doctor", s.handleDoctor)
+	s.mux.HandleFunc("GET /guards", s.handleGuards)
+	s.mux.HandleFunc("POST /guards/toggle", s.handleGuardsToggle)
+	s.mux.HandleFunc("POST /guards/module", s.handleGuardsModule)
+	s.mux.HandleFunc("POST /guards/host", s.handleGuardsHost)
+	s.mux.HandleFunc("POST /guards/allowlist", s.handleGuardsAllowlist)
+	s.mux.HandleFunc("POST /guards/reset", s.handleGuardsReset)
 	s.mux.HandleFunc("GET /assets/logo.png", s.handleLogo)
 	s.mux.HandleFunc("GET /project", s.handleSwitchProject)
 	s.mux.HandleFunc("GET /backups", s.handleBackups)
@@ -365,6 +372,9 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 				return
 			}
 		}
+		// The token-bearing redirect above sends no referrer. Once the URL is
+		// clean, same-origin keeps browser form POSTs from sending Origin: null.
+		w.Header().Set("Referrer-Policy", "same-origin")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -411,9 +421,16 @@ func (s *Server) validMutation(r *http.Request) bool {
 	if r.Method != http.MethodPost {
 		return false
 	}
+	if !loopbackHost(r.Host) {
+		return false
+	}
+	expectedOrigin := "http://" + r.Host
 	if origin := r.Header.Get("Origin"); origin != "" {
-		expected := "http://" + r.Host
-		if !strings.EqualFold(origin, expected) {
+		if !strings.EqualFold(origin, expectedOrigin) {
+			return false
+		}
+	} else if ref := r.Header.Get("Referer"); ref != "" {
+		if u, err := url.Parse(ref); err != nil || !strings.EqualFold(u.Scheme+"://"+u.Host, expectedOrigin) {
 			return false
 		}
 	}
