@@ -374,22 +374,68 @@ func pathWithin(path, root string) bool {
 	return path == root || strings.HasPrefix(path, root+"/")
 }
 
+// appendSearchProjectScopeFilter applies the unified project/scope filter for
+// memory search queries:
+//   - project != "" && scope == "":           (LOWER(project) = ? OR scope = 'personal')
+//   - project != "" && scope == "personal":   scope = 'personal' (cross-project)
+//   - project != "" && scope != "" (project/global): LOWER(project) = ? AND scope = ?
+//   - project == "" && scope != "":           scope = ?
+//   - project == "" && scope == "":           no project/scope filter
+func appendSearchProjectScopeFilter(sqlQ string, args []any, alias, project, scope string) (string, []any) {
+	projCol := alias + "project"
+	scopeCol := alias + "scope"
+	project = strings.ToLower(strings.TrimSpace(project))
+	rawScope := strings.TrimSpace(scope)
+	if rawScope != "" {
+		normScope := normalizeScope(rawScope)
+		if project != "" && normScope != "personal" {
+			sqlQ += " AND LOWER(" + projCol + ") = ?"
+			args = append(args, project)
+		}
+		sqlQ += " AND " + scopeCol + " = ?"
+		args = append(args, normScope)
+		return sqlQ, args
+	}
+	if project != "" {
+		sqlQ += " AND (LOWER(" + projCol + ") = ? OR " + scopeCol + " = 'personal')"
+		args = append(args, project)
+	}
+	return sqlQ, args
+}
+
+func matchesSearchProjectScope(resultProject, resultScope, optProject, optScope string) bool {
+	project := strings.ToLower(strings.TrimSpace(optProject))
+	rawScope := strings.TrimSpace(optScope)
+	resProj := strings.ToLower(strings.TrimSpace(resultProject))
+	resScope := normalizeScope(resultScope)
+	if rawScope != "" {
+		normScope := normalizeScope(rawScope)
+		if resScope != normScope {
+			return false
+		}
+		if project != "" && normScope != "personal" && resProj != project {
+			return false
+		}
+		return true
+	}
+	if project != "" && resProj != project && resScope != "personal" {
+		return false
+	}
+	return true
+}
+
 // filterSearchOptions is a final guard shared by flat and hierarchy paths. A
 // candidate that violates an explicit selector must not enter fusion merely
 // because another recall path found it.
 func filterSearchOptions(results []SearchResult, opts SearchOptions) []SearchResult {
 	project := strings.ToLower(strings.TrimSpace(opts.Project))
-	scope := normalizeScope(opts.Scope)
 	profile := strings.ToLower(strings.TrimSpace(opts.Profile))
 	filtered := make([]SearchResult, 0, len(results))
 	for _, result := range results {
 		if opts.Type != "" && result.Type != opts.Type {
 			continue
 		}
-		if opts.Scope != "" && result.Scope != scope {
-			continue
-		}
-		if project != "" && strings.ToLower(derefString(result.Project)) != project {
+		if !matchesSearchProjectScope(derefString(result.Project), result.Scope, project, opts.Scope) {
 			continue
 		}
 		if profile == SearchProfileSemantic && !isSemanticMemoryClass(result.MemoryClass) {
@@ -453,14 +499,7 @@ func (s *Store) findHierarchyNodes(query string, opts SearchOptions, maxDepth in
 		content_revision, summary_revision, summary_state, created_at, updated_at, deleted_at
 		FROM memory_nodes WHERE deleted_at IS NULL`
 	args := make([]any, 0, 5)
-	if project != "" {
-		sqlQ += " AND LOWER(project) = ?"
-		args = append(args, project)
-	}
-	if opts.Scope != "" {
-		sqlQ += " AND scope = ?"
-		args = append(args, normalizeScope(opts.Scope))
-	}
+	sqlQ, args = appendSearchProjectScopeFilter(sqlQ, args, "", project, opts.Scope)
 	if opts.RootPath != "" {
 		sqlQ += " AND (path = ? OR path LIKE ? ESCAPE '\\')"
 		args = append(args, opts.RootPath, searchPathPattern(opts.RootPath))
@@ -566,14 +605,7 @@ func (s *Store) findHierarchyObservations(opts SearchOptions, nodes []hierarchyN
 		sqlQ += " AND type = ?"
 		args = append(args, opts.Type)
 	}
-	if project != "" {
-		sqlQ += " AND LOWER(project) = ?"
-		args = append(args, project)
-	}
-	if opts.Scope != "" {
-		sqlQ += " AND scope = ?"
-		args = append(args, normalizeScope(opts.Scope))
-	}
+	sqlQ, args = appendSearchProjectScopeFilter(sqlQ, args, "", project, opts.Scope)
 	sqlQ += memoryClassProfileClause(strings.ToLower(strings.TrimSpace(opts.Profile)), "memory_class")
 	if opts.Since != "" {
 		sqlQ += " AND created_at >= ?"

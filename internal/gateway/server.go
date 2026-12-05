@@ -21,7 +21,11 @@ import (
 // NewServer exposes a fixed surface. Operator configuration and grants are
 // deliberately absent; neither tool arguments nor the operations DB grant access.
 func NewServer(p *Pool) *server.MCPServer {
-	s := server.NewMCPServer("recalldock-gateway", "1", server.WithToolCapabilities(false))
+	serverOpts := []server.ServerOption{server.WithToolCapabilities(false)}
+	if instructions := buildGatewayInstructions(p); instructions != "" {
+		serverOpts = append(serverOpts, server.WithInstructions(instructions))
+	}
+	s := server.NewMCPServer("recalldock-gateway", "1", serverOpts...)
 	session := "gateway-" + randomToken()
 	ops := p.Ops.WithWriter(opsstore.Writer{Host: p.Host, HostSessionID: p.HostSessionID, GatewaySessionID: session})
 	dataDir := p.Ops.DataDirectory()
@@ -72,7 +76,7 @@ func NewServer(p *Pool) *server.MCPServer {
 			return result, nil
 		})
 	}
-	add("tools_find", "Find server/tool names, not memories. Use short literal queries. For each backend hit, tools_describe(server,tool=name), then tools_call. Continue each cursor while its has_more is true.", func(_ context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	add("tools_find", buildToolsFindDescription(p), func(_ context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		reg, err := p.registry()
 		if err != nil {
 			return nil, err

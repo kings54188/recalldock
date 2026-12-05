@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"recalldock.local/recalldock/internal/gateway"
 	"recalldock.local/recalldock/internal/memorypolicy"
 	"recalldock.local/recalldock/internal/opsstore"
+	"recalldock.local/recalldock/internal/workcapture"
 )
 
 func gatewayRegistryPath(explicit string) (string, error) {
@@ -262,11 +264,14 @@ func runGateway(args []string) (err error) {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), gatewayShutdownSignals()...)
 		defer stop()
-		if observer := startAutoSnapshotObserver(ctx, dir, host, ops); observer != nil {
+		observer := startAutoSnapshotObserver(ctx, dir, host, ops)
+		defer endGatewayHostSessionOnShutdown(ops, host, hostSession, observer)
+		if observer != nil {
 			pool.CurrentSnapshotSlotKey = observer.CurrentSlotKey
 			defer observer.StopAndFlush()
 		}
-		return server.NewStdioServer(gateway.NewServer(pool)).Listen(ctx, os.Stdin, os.Stdout)
+		err := server.NewStdioServer(gateway.NewServer(pool)).Listen(ctx, os.Stdin, os.Stdout)
+		return normalizeGatewayServeError(ctx, err)
 	case "add":
 		return pool.Update(func(r *gateway.Registry) error {
 			if _, ok := r.Servers[id]; ok {
@@ -348,4 +353,40 @@ func shortHash(value string) string {
 		return value
 	}
 	return value[:12] + "…"
+}
+
+func normalizeGatewayServeError(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) && ctx != nil && ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
+func endGatewayHostSessionOnShutdown(ops *opsstore.Store, host, hostSession string, observer *workcapture.Observer) {
+	if ops == nil || strings.TrimSpace(host) == "" {
+		return
+	}
+	if hostSession != "" {
+		_ = ops.EndHostSessionByID(hostSession, host)
+		return
+	}
+	if observer == nil {
+		return
+	}
+	bHost, bSID, _, bLive := observer.BoundSession()
+	if !bLive || bSID == "" || !strings.EqualFold(bHost, host) {
+		return
+	}
+	normHost := strings.ToLower(strings.TrimSpace(host))
+	candidateID := bSID
+	if !strings.HasPrefix(candidateID, normHost+"-") {
+		candidateID = normHost + "-" + candidateID
+	}
+	_ = ops.EndHostSessionByID(candidateID, normHost)
 }

@@ -179,6 +179,16 @@ func (o *Observer) Stats() ObserverStats {
 	return o.stats
 }
 
+// BoundSession returns the currently bound host session metadata (if any).
+func (o *Observer) BoundSession() (host, sessionID, cwd string, live bool) {
+	if o == nil {
+		return "", "", "", false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return strings.TrimSpace(o.boundHost), strings.TrimSpace(o.boundSessionID), strings.TrimSpace(o.boundCWD), o.boundIsLive
+}
+
 // CurrentSlotKey returns the deterministic snapshot slot key for the currently
 // bound live host session ("session:<host>:<session_id>"), or "" when unbound
 // or still holding a pre-startup historical session that has not proven live.
@@ -708,7 +718,11 @@ func (o *Observer) locateForObserver(ctx context.Context, cwd string) (*LocatedS
 		if loc == nil {
 			return nil, ""
 		}
-		return loc, cwd
+		targetCWD := cwd
+		if loc.Host == HostDSH && loc.WorkspaceCWD != "" && !IsPluginInstallDir(loc.WorkspaceCWD) {
+			targetCWD = loc.WorkspaceCWD
+		}
+		return loc, targetCWD
 	}
 	if !o.canUseAntigravityFallback() {
 		return nil, ""

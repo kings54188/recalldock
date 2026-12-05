@@ -14,10 +14,12 @@ import tempfile
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--binary',required=True,type=Path)
-    p.add_argument('--work-dir',required=True,type=Path)
+    p.add_argument('--work-dir',required=True)
     p.add_argument('--report',required=True,type=Path)
     a=p.parse_args();binary=a.binary.resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix='project-scope-',dir=a.work_dir) as temp:
+    if not a.work_dir.strip():p.error('--work-dir must be non-empty')
+    work_dir=Path(a.work_dir)
+    with tempfile.TemporaryDirectory(prefix='project-scope-',dir=work_dir) as temp:
         base=Path(temp);env={k:v for k,v in os.environ.items() if not k.startswith(('RECALLDOCK_','ENGRAM_'))};env.update(HOME=str(base),RECALLDOCK_DATA_DIR=str(base/'data'))
         def cli(*args,cwd=base):
             r=subprocess.run([str(binary),*map(str,args)],cwd=cwd,env=env,capture_output=True,text=True,timeout=30);assert r.returncode==0,r.stderr[:400];return r.stdout
@@ -26,6 +28,8 @@ def main():
             root=base/name;root.mkdir();project=json.loads(cli('projects','create','--name',name))['id'];projects.append((root,project))
             cli('projects','bind',project,'--directory',root)
             cli('save','PERSONAL_'+name,'shared-personal-scope-probe','--scope','personal',cwd=root)
+            if name=='foreign':
+                cli('save','PROJECT_'+name,'shared-personal-scope-probe','--scope','project',cwd=root)
         def call(tool,args,cwd,pinned=False,project=None):
             command=[str(binary),'mcp','--tools=mem_search,mem_context,mem_stats,mem_session_start,mem_session_end,mem_commit_session']
             command += ['--project', project] if project else (['--require-project'] if pinned else [])
@@ -46,9 +50,12 @@ def main():
             if tool=='mem_context':args['mode']='index'
             for pinned in [False,True]:
                 result=call(tool,args,projects[0][0],pinned);text=json.dumps(result)
-                assert not result.get('isError') and projects[1][1] not in text and 'PERSONAL_foreign' not in text,(tool,pinned,text[:1600])
-                if tool=='mem_stats':assert 'Observations: 1' in text
-                else:assert 'PERSONAL_own' in text
+                if tool=='mem_search':
+                    assert not result.get('isError') and 'PERSONAL_own' in text and 'PERSONAL_foreign' in text and 'PROJECT_foreign' not in text,(tool,pinned,text[:1600])
+                else:
+                    assert not result.get('isError') and projects[1][1] not in text and 'PERSONAL_foreign' not in text and 'PROJECT_foreign' not in text,(tool,pinned,text[:1600])
+                    if tool=='mem_stats':assert 'Observations: 1' in text
+                    else:assert 'PERSONAL_own' in text
             broad=dict(args,all_projects=True)
             result=call(tool,broad,base);text=json.dumps(result);assert not result.get('isError') and projects[1][1] in text
             result=call(tool,broad,projects[0][0],True);assert result.get('isError') and projects[1][1] not in json.dumps(result)

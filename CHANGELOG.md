@@ -4,6 +4,24 @@
 
 版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
 
+## 0.3.30 — 2026-12-05（MCP 优先路由指令强化与查询/操作类代表工具均衡采样）
+
+- **feat(gateway):** 强化 `initialize.instructions` 首行与 `tools_find.description` 路由指令，明确要求优先通过 MCP 后端（`tools_find -> tools_describe -> tools_call`）完成能力调用，减少模型绕路编写临时 shell/DBus/curl 脚本。
+- **feat(gateway):** 改进 `sampleCoreTools` 为「查询/读取类 + 操作类」双桶均衡采样并新增 `_doctor` 后缀降权，保证 `dsh-kwin` 露出 `list_windows_tool`、`dsh-computer-use` 露出 `list_windows`、`dsh-tinyfish` 保持 `search`/`fetch_content`；长 ID 宿主（如 Codex）在 900B 预算内自动降档为 2 均衡工具/行，保证全部启用后端无截断露出。
+
+## 0.3.29 — 2026-12-05（四宿主 MCP 网关动态后端目录发现增强）
+
+- **feat(gateway):** 新增 `buildGatewayInstructions` 与 `buildToolsFindDescription`，零下游进程启动仅基于 `gateway.json` 与本地 `tool_catalog` 缓存为当前宿主动态生成有界后端目录：
+  - 通过 MCP `initialize.instructions` 注入按宿主过滤的启用后端 1 行摘要（严格封顶 `<= 900 bytes`，约 225 tokens），自动过滤 `"dsh: <name>"` 等占位描述并对不受信任元数据执行 ASCII 白名单 `[A-Za-z0-9_.,:/ -]` 清洗防 prompt injection；
+  - 工具名采样采用核心动词优先、降权 `cancel*`/`delete*`/`close*`/`reset*`/`doctor`/`status` 等管理类工具，避免字母序失真；
+  - 在 `tools_find.description` 末尾追加严格 `<= 260 bytes` 的 `Backends: ...` 兜底列表，兼容未将 `initialize.instructions` 注入提示词的宿主（如 Antigravity / Codex）。
+
+## 0.3.28 — 2026-12-05（跨宿主快照真实目录绑定、`personal` 跨项目召回与网关优雅退出）
+
+- **fix(workcapture/dsh):** DSH 自动旁路快照（`auto_snapshot`）与 `work capture` 定位到 DSH 会话后，优先使用会话 header 解析出的真实项目 `cwd` 作为快照 `workspace`/`root` 写入键与 Git 采集目录，修复 DSH MCP 进程工作目录恒为 `$HOME` 导致的跨宿主接盘断链（目录不可用时自动回退原 `cwd`）。
+- **fix(store/search):** 调整 `mem_search` / `recalldock search` 项目过滤 SQL：未指定 `--all` 按当前项目检索时默认包含 `(LOWER(project) = ? OR scope = 'personal')`，显式 `--scope project` 仍严格限定当前项目，显式 `--scope personal` 跨项目可见。
+- **fix(gateway):** `recalldock gateway serve` 收到 `SIGTERM`/`SIGHUP`/`SIGINT` 触发的 `context.Canceled` 或 stdin `io.EOF` 时视为正常停机返回 `exit 0`，并在停机 `defer` 链路中幂等落盘 `host_sessions.ended_at`。
+
 ## 0.3.27 — 2026-12-04（Windows 8.3 短路径与反斜杠规范化修复）
 
 - **fix(workcapture/windows):** 修复 Windows 8.3 短路径（如 `RUNNER~1` vs 长路径名）、盘符 `file://` URI 解析（兼容 `file:///C:/...`、`file://C:/...` 及 `%3A` 编码）与反斜杠规范化问题；统一复用 `store.NormalizeWindowsShortPath` 规范化 `cwd`、插件目录判定路径与宿主会话工作区路径，并为非 Git 目录增加零进程派生的 `.git` 祖先快筛以保护有界 `exit_rescue` 预算。

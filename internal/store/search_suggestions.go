@@ -56,17 +56,10 @@ func (s *Store) spellingCandidates(term string, opts SearchOptions) ([]string, e
 		JOIN observations o ON o.id=v.doc
 		WHERE o.deleted_at IS NULL AND o.archived_at IS NULL
 		AND v.col IN ('title','content','topic_key') AND (` + strings.Join(matches, " OR ") + `)`
-	if opts.Project != "" {
-		sqlQ += " AND lower(o.project)=?"
-		args = append(args, opts.Project)
-	}
+	sqlQ, args = appendSearchProjectScopeFilter(sqlQ, args, "o.", opts.Project, opts.Scope)
 	if opts.Type != "" {
 		sqlQ += " AND o.type=?"
 		args = append(args, opts.Type)
-	}
-	if opts.Scope != "" {
-		sqlQ += " AND o.scope=?"
-		args = append(args, normalizeScope(opts.Scope))
 	}
 	sqlQ += memoryClassProfileClause(opts.Profile, "o.memory_class")
 	if opts.RootPath != "" {

@@ -97,6 +97,36 @@ func (s *Store) EndHostSession(id, host, root string) error {
 	return tx.Commit()
 }
 
+// EndHostSessionByID marks an existing registered host session as ended when
+// only the host and session ID are known (e.g. during gateway shutdown). It
+// never creates a synthetic session row and is idempotent when the session
+// does not exist or was already ended.
+func (s *Store) EndHostSessionByID(id, host string) error {
+	if err := validateHostSessionID(id, host); err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var storedHost string
+	err = tx.QueryRow("SELECT host FROM host_sessions WHERE id=?", id).Scan(&storedHost)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if storedHost != host {
+		return ErrHostSession
+	}
+	if _, err := tx.Exec("UPDATE host_sessions SET ended_at=? WHERE id=? AND ended_at IS NULL", time.Now().UTC().Format(time.RFC3339Nano), id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (s *Store) ValidateHostSession(id, host string) error {
 	if err := validateHostSessionID(id, host); err != nil {
 		return err

@@ -81,11 +81,14 @@ func Capture(ctx context.Context, opts CaptureOptions) (SnapshotCard, error) {
 		AnomalyScore:  opts.AnomalyScore,
 	}
 
-	// 1. Read-only Git state collection (graceful downgrade on non-Git dirs).
-	card.Git = collectGitSnapshot(ctx, canonicalCWD)
-
-	// 2. Host session discovery and streaming read-only log parsing.
+	// 1. Host session discovery and streaming read-only log parsing.
 	loc, locateErr := locateSession(ctx, opts, canonicalCWD)
+	if loc != nil && loc.Host == HostDSH && loc.WorkspaceCWD != "" && !IsPluginInstallDir(loc.WorkspaceCWD) {
+		card.CWD = loc.WorkspaceCWD
+	}
+
+	// 2. Read-only Git state collection (graceful downgrade on non-Git dirs).
+	card.Git = collectGitSnapshot(ctx, card.CWD)
 	var parsed *ParsedSession
 	sessionErr := locateErr
 	if loc != nil {

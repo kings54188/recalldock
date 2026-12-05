@@ -285,13 +285,10 @@ func (s *Store) searchCJKPreview(query string, opts SearchOptions, limit int) ([
 	querySQL := `SELECT o.id, o.title, o.content, ifnull(o.topic_key,''), o.pinned, o.last_recall_at, o.created_at
 		FROM observations o WHERE o.deleted_at IS NULL AND o.archived_at IS NULL`
 	args := []any{}
-	for _, filter := range []struct{ column, value string }{
-		{"project", opts.Project}, {"type", opts.Type}, {"scope", opts.Scope},
-	} {
-		if filter.value != "" {
-			querySQL += " AND o." + filter.column + "=?"
-			args = append(args, filter.value)
-		}
+	querySQL, args = appendSearchProjectScopeFilter(querySQL, args, "o.", opts.Project, opts.Scope)
+	if opts.Type != "" {
+		querySQL += " AND o.type=?"
+		args = append(args, opts.Type)
 	}
 	querySQL += memoryClassProfileClause(opts.Profile, "o.memory_class")
 	if !opts.IncludeStale {
@@ -407,17 +404,10 @@ func (s *Store) searchCJKRanked(query string, opts SearchOptions, limit int) ([]
 		) f CROSS JOIN observations o ON o.id=f.fts_id
 		WHERE o.deleted_at IS NULL AND o.archived_at IS NULL`
 	args := []any{cjkSearchExpression(literalQueryGroups(query), opts.MatchMode)}
-	if opts.Project != "" {
-		sqlQ += " AND lower(o.project)=?"
-		args = append(args, opts.Project)
-	}
+	sqlQ, args = appendSearchProjectScopeFilter(sqlQ, args, "o.", opts.Project, opts.Scope)
 	if opts.Type != "" {
 		sqlQ += " AND o.type=?"
 		args = append(args, opts.Type)
-	}
-	if opts.Scope != "" {
-		sqlQ += " AND o.scope=?"
-		args = append(args, normalizeScope(opts.Scope))
 	}
 	sqlQ += memoryClassProfileClause(opts.Profile, "o.memory_class")
 	if opts.Since != "" {

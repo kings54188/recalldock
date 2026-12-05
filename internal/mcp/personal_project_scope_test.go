@@ -19,11 +19,15 @@ func TestPublicPersonalScopeDoesNotBroadenSelectedProject(t *testing.T) {
 				s := newMCPTestStore(t)
 				root := t.TempDir()
 				t.Chdir(root)
-				for _, seed := range []struct{ project, title string }{{"alpha", "OWN_PERSONAL_NOTE"}, {"beta", "FOREIGN_PERSONAL_NOTE"}} {
+				for _, seed := range []struct{ project, title, scope string }{
+					{"alpha", "OWN_PERSONAL_NOTE", "personal"},
+					{"beta", "FOREIGN_PERSONAL_NOTE", "personal"},
+					{"beta", "FOREIGN_PROJECT_NOTE", "project"},
+				} {
 					if err := s.CreateSession(seed.project, seed.project, root); err != nil {
 						t.Fatal(err)
 					}
-					if _, err := s.AddObservation(store.AddObservationParams{SessionID: seed.project, Project: seed.project, Type: "decision", Title: seed.title, Content: "scope-personal-probe stable preference", Scope: "personal"}); err != nil {
+					if _, err := s.AddObservation(store.AddObservationParams{SessionID: seed.project, Project: seed.project, Type: "decision", Title: seed.title, Content: "scope-personal-probe stable preference", Scope: seed.scope}); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -59,8 +63,14 @@ func TestPublicPersonalScopeDoesNotBroadenSelectedProject(t *testing.T) {
 					t.Fatal(err)
 				}
 				text := callResultText(t, r)
-				if r.IsError || !strings.Contains(text, "OWN_PERSONAL_NOTE") || strings.Contains(text, "FOREIGN_PERSONAL_NOTE") {
-					t.Fatalf("scope personal bypassed project activation: %s", text)
+				if tool == "mem_search" {
+					if r.IsError || !strings.Contains(text, "OWN_PERSONAL_NOTE") || !strings.Contains(text, "FOREIGN_PERSONAL_NOTE") || strings.Contains(text, "FOREIGN_PROJECT_NOTE") {
+						t.Fatalf("mem_search scope=personal must be cross-project for personal while excluding foreign project notes: %s", text)
+					}
+				} else {
+					if r.IsError || !strings.Contains(text, "OWN_PERSONAL_NOTE") || strings.Contains(text, "FOREIGN_PERSONAL_NOTE") || strings.Contains(text, "FOREIGN_PROJECT_NOTE") {
+						t.Fatalf("scope personal bypassed project activation: %s", text)
+					}
 				}
 			})
 		}

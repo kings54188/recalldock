@@ -155,14 +155,7 @@ func (s *Store) searchSubstringFallback(query string, opts SearchOptions, limit 
 		sqlQ += " AND o.type = ?"
 		args = append(args, opts.Type)
 	}
-	if opts.Project != "" {
-		sqlQ += " AND lower(o.project) = ?"
-		args = append(args, opts.Project)
-	}
-	if opts.Scope != "" {
-		sqlQ += " AND o.scope = ?"
-		args = append(args, normalizeScope(opts.Scope))
-	}
+	sqlQ, args = appendSearchProjectScopeFilter(sqlQ, args, "o.", opts.Project, opts.Scope)
 	sqlQ += memoryClassProfileClause(opts.Profile, "o.memory_class")
 	if opts.Since != "" {
 		sqlQ += " AND o.created_at >= ?"

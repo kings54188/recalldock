@@ -4634,14 +4634,7 @@ func (s *Store) search(query string, opts SearchOptions) ([]SearchResult, error)
 			tkSQL += " AND type = ?"
 			tkArgs = append(tkArgs, opts.Type)
 		}
-		if opts.Project != "" {
-			tkSQL += " AND LOWER(project) = ?"
-			tkArgs = append(tkArgs, opts.Project)
-		}
-		if opts.Scope != "" {
-			tkSQL += " AND scope = ?"
-			tkArgs = append(tkArgs, normalizeScope(opts.Scope))
-		}
+		tkSQL, tkArgs = appendSearchProjectScopeFilter(tkSQL, tkArgs, "", opts.Project, opts.Scope)
 		tkSQL += memoryClassProfileClause(opts.Profile, "memory_class")
 		if opts.Since != "" {
 			tkSQL += " AND created_at >= ?"
@@ -4717,15 +4710,7 @@ func (s *Store) search(query string, opts SearchOptions) ([]SearchResult, error)
 		args = append(args, opts.Type)
 	}
 
-	if opts.Project != "" {
-		sqlQ += " AND LOWER(o.project) = ?"
-		args = append(args, opts.Project)
-	}
-
-	if opts.Scope != "" {
-		sqlQ += " AND o.scope = ?"
-		args = append(args, normalizeScope(opts.Scope))
-	}
+	sqlQ, args = appendSearchProjectScopeFilter(sqlQ, args, "o.", opts.Project, opts.Scope)
 	sqlQ += memoryClassProfileClause(opts.Profile, "o.memory_class")
 	if opts.Since != "" {
 		sqlQ += " AND o.created_at >= ?"

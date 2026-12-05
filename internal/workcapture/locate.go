@@ -47,12 +47,19 @@ func locateSession(ctx context.Context, opts CaptureOptions, canonicalCWD string
 		if sid == "" {
 			sid = inferSessionIDFromPath(host, opts.SessionPath)
 		}
+		var wsCWD string
+		if host == HostDSH {
+			if hdr, err := peekDSHSessionHeader(opts.SessionPath); err == nil {
+				wsCWD = resolveSessionWorkspaceCWD(hdr.CWD)
+			}
+		}
 		return &LocatedSession{
-			Host:       host,
-			SessionID:  sid,
-			Path:       opts.SessionPath,
-			ModTime:    info.ModTime(),
-			ExactMatch: true,
+			Host:         host,
+			SessionID:    sid,
+			Path:         opts.SessionPath,
+			WorkspaceCWD: wsCWD,
+			ModTime:      info.ModTime(),
+			ExactMatch:   true,
 		}, ""
 	}
 
@@ -691,11 +698,12 @@ func newestDSHSessionInDir(projDir, canonicalCWD string, exactHint bool) *Locate
 			sid = inferSessionIDFromPath(HostDSH, it.path)
 		}
 		loc := &LocatedSession{
-			Host:       HostDSH,
-			SessionID:  sid,
-			Path:       it.path,
-			ModTime:    it.mtime,
-			ExactMatch: exactHint || rank == 3,
+			Host:         HostDSH,
+			SessionID:    sid,
+			Path:         it.path,
+			WorkspaceCWD: resolveSessionWorkspaceCWD(hdr.CWD),
+			ModTime:      it.mtime,
+			ExactMatch:   exactHint || rank == 3,
 		}
 		if hdr.DelegationDepth == 0 {
 			return loc
@@ -739,15 +747,32 @@ func matchDSHSessionDirByHeader(projDir, canonicalCWD string) (*LocatedSession, 
 		}
 		if hdr.DelegationDepth == 0 {
 			return &LocatedSession{
-				Host:       HostDSH,
-				SessionID:  sid,
-				Path:       f,
-				ModTime:    st.ModTime(),
-				ExactMatch: rank == 3,
+				Host:         HostDSH,
+				SessionID:    sid,
+				Path:         f,
+				WorkspaceCWD: resolveSessionWorkspaceCWD(hdr.CWD),
+				ModTime:      st.ModTime(),
+				ExactMatch:   rank == 3,
 			}, rank
 		}
 	}
 	return nil, 0
+}
+
+func resolveSessionWorkspaceCWD(rawCWD string) string {
+	trimmed := strings.TrimSpace(rawCWD)
+	if trimmed == "" || !filepath.IsAbs(trimmed) {
+		return ""
+	}
+	cleaned := canonicalPath(trimmed)
+	if cleaned == "" || IsPluginInstallDir(cleaned) {
+		return ""
+	}
+	info, err := os.Stat(cleaned)
+	if err != nil || !info.IsDir() {
+		return ""
+	}
+	return cleaned
 }
 
 type dshSessionHeader struct {
