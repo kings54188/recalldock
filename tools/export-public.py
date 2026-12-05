@@ -199,10 +199,37 @@ def audit_target(target: Path, manifest: dict) -> list[str]:
     return errors
 
 
+def validate_output_path(output: Path, source: Path) -> None:
+    """Reject destinations whose cleanup would destroy non-rebuildable state.
+
+    2026-12-04: an undefined shell variable produced ``--output ""``; ``Path("")``
+    resolves to the current directory, and the refresh-cleanup below wiped core
+    home subdirectories (``.ssh``, ``.local/share``, ``.claude``, ``.cache``).
+    Fail closed on anything that is not an explicit export destination.
+    """
+    source_resolved = source.resolve()
+    if output == Path(output.anchor):
+        raise ValueError(f'refusing to operate on filesystem root: {output}')
+    home = Path.home()
+    if output == home or output in home.parents:
+        raise ValueError(f'refusing to operate on home directory or its ancestor: {output}')
+    if output == source_resolved or output in source_resolved.parents:
+        raise ValueError(f'--output must not contain or equal --source: {output} vs {source_resolved}')
+    for parent in output.parents:
+        if parent == home:
+            raise ValueError(f'--output must be a subdirectory of home, not home itself: {output}')
+
+
 def export_tree(source: Path, output: Path, manifest: dict) -> dict:
+    validate_output_path(output, source)
     files = list_source_files(source)
     included, excluded = classify_files(files, manifest)
     if output.exists():
+        if not (output / '.git').exists():
+            raise ValueError(
+                f'existing --output is not a git worktree; refusing to clean it: {output} '
+                '(export targets must be dedicated clones; missing .git looks like a mistaken path)'
+            )
         # Preserve output/.git if refreshing an existing clean preview clone, remove everything else.
         for child in list(output.iterdir()):
             if child.name == '.git':
@@ -232,7 +259,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument('--manifest', type=Path)
-    parser.add_argument('--output', type=Path)
+    parser.add_argument('--output')
     parser.add_argument('--check', action='store_true', help='audit --target against manifest and leak rules')
     parser.add_argument('--target', type=Path)
     args = parser.parse_args()
@@ -250,9 +277,13 @@ def main() -> int:
         print(json.dumps({'ok': True, 'target': str(target)}, ensure_ascii=False))
         return 0
 
-    if not args.output:
+    if args.output is None:
         parser.error('--output is required unless --check is set')
-    report = export_tree(source, args.output.resolve(), manifest)
+    if not args.output.strip():
+        parser.error('--output must be a non-empty path (empty or blank resolves to the current directory)')
+    output_path = Path(args.output).resolve()
+    validate_output_path(output_path, source)
+    report = export_tree(source, output_path, manifest)
     print(json.dumps({'ok': True, **report}, ensure_ascii=False))
     return 0
 
