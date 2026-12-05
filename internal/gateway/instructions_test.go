@@ -56,7 +56,7 @@ func setupGatewayInstructionsFixture(t *testing.T, servers map[string]Server, ca
 }
 
 func TestGatewayInstructionsFourHostFilteringAndToolPriority(t *testing.T) {
-	src := Source{Path: "/tmp/nonexistent-source.json", Format: "json", Keys: []string{"mcpServers", "x"}}
+	src := Source{Path: filepath.Join(t.TempDir(), "nonexistent-source.json"), Format: "json", Keys: []string{"mcpServers", "x"}}
 	servers := map[string]Server{
 		"dsh-kwin": {
 			Host:        "dsh",
@@ -216,7 +216,7 @@ func TestGatewayInstructionsFourHostFilteringAndToolPriority(t *testing.T) {
 }
 
 func TestGatewayInstructionsStrict900ByteTruncationAndSuffixBound(t *testing.T) {
-	src := Source{Path: "/tmp/nonexistent-source.json", Format: "json", Keys: []string{"mcpServers", "x"}}
+	src := Source{Path: filepath.Join(t.TempDir(), "nonexistent-source.json"), Format: "json", Keys: []string{"mcpServers", "x"}}
 	servers := make(map[string]Server, 25)
 	catalogs := make(map[string][]string, 25)
 	for i := 0; i < 25; i++ {
@@ -280,7 +280,7 @@ func TestGatewayInstructionsStrict900ByteTruncationAndSuffixBound(t *testing.T) 
 }
 
 func TestGatewayInstructionsSanitizesPromptInjectionCharacters(t *testing.T) {
-	src := Source{Path: "/tmp/nonexistent-source.json", Format: "json", Keys: []string{"mcpServers", "x"}}
+	src := Source{Path: filepath.Join(t.TempDir(), "nonexistent-source.json"), Format: "json", Keys: []string{"mcpServers", "x"}}
 	servers := map[string]Server{
 		"dsh-untrusted": {
 			Host:        "dsh",
