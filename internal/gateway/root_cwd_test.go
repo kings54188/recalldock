@@ -302,8 +302,18 @@ func TestGatewayRootCWDRejectsUnauthorizedStarts(t *testing.T) {
 
 	alias := filepath.Join(parent, "approved-alias")
 	createCWDDirectoryAlias(t, alias, allowed)
+	grant, err := p.Grant("test", GrantOptions{Tool: "cwd", Roots: []string{alias}, ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(grant.Roots) != 1 || grant.Roots[0] != canonicalPath(allowed) {
+		t.Fatalf("grant for call-root cwd did not store the resolved directory: %+v", grant.Roots)
+	}
 	req.Root = alias
-	callCWDProbe(t, p, req, allowed)
+	token := callCWDProbe(t, p, req, allowed)
+	if got := p.ownedLease("test", alias, req.Session); token == "" || got != token {
+		t.Fatalf("lookup using the approved alias returned %q, want lease %q", got, token)
+	}
 	assertCWDStarts(t, trace, unbound, allowed)
 }
 

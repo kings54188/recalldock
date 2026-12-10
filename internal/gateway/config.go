@@ -479,12 +479,19 @@ func (g Grant) coversRoot(root string) bool {
 
 // Allowed checks grants against a canonical call root.
 func (s Server) Allowed(tool, schemaHash, root, session string, arguments any) (Grant, bool) {
-	return s.allowed(tool, schemaHash, root, session, arguments, true)
+	return s.allowed(tool, schemaHash, root, root, session, arguments)
 }
 
-func (s Server) allowed(tool, schemaHash, root, session string, arguments any, rootResolved bool) (Grant, bool) {
+func (s Server) allowed(tool, schemaHash, root, recursiveRoot, session string, arguments any) (Grant, bool) {
 	for _, g := range s.Grants {
-		if g.Tool != tool || g.SchemaHash != schemaHash || (g.Recursive && !rootResolved) || !g.coversRoot(root) {
+		if g.Tool != tool || g.SchemaHash != schemaHash {
+			continue
+		}
+		grantRoot := root
+		if g.Recursive {
+			grantRoot = recursiveRoot
+		}
+		if !g.coversRoot(grantRoot) {
 			continue
 		}
 		if g.Session != "" && g.Session != session {

@@ -102,6 +102,7 @@ type lease struct {
 	mu                           sync.Mutex
 	token, server, root, session string
 	configHash                   string
+	fromCallRoot                 bool
 	conn                         *connection
 	pool                         *Pool
 	refs                         int
@@ -301,19 +302,13 @@ func randomToken() string {
 }
 
 func canonicalPath(path string) string {
-	root, _ := canonicalizeRoot(path)
-	return root
-}
-
-func canonicalizeRoot(path string) (string, bool) {
 	if path == "" {
-		return "", false
+		return ""
 	}
-	resolved, err := filepath.EvalSymlinks(path)
-	if err == nil {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		path = resolved
 	}
-	return cleanRootPath(path), err == nil
+	return cleanRootPath(path)
 }
 
 func cleanRootPath(path string) string {
@@ -416,11 +411,10 @@ func (s Server) approvedCWD(path string) (string, error) {
 	if !localAbsoluteRoot(path) {
 		return "", invalid
 	}
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil || !localAbsoluteRoot(resolved) {
+	root, err := resolveExistingRoot(path)
+	if err != nil || !localAbsoluteRoot(root) {
 		return "", invalid
 	}
-	root := cleanRootPath(resolved)
 	info, err := os.Lstat(root)
 	if err != nil || !info.IsDir() {
 		return "", invalid
@@ -642,7 +636,7 @@ func (p *Pool) Grant(serverID string, opts GrantOptions) (Grant, error) {
 		return Grant{}, fmt.Errorf("tool %q not found in cached catalog; discover first", opts.Tool)
 	}
 	server := reg.Servers[serverID]
-	_, currentHash, err := server.executionConfig()
+	rt, currentHash, err := server.executionConfig()
 	if err != nil {
 		return Grant{}, err
 	}
@@ -664,9 +658,16 @@ func (p *Pool) Grant(serverID string, opts GrantOptions) (Grant, error) {
 		if !filepath.IsAbs(root) {
 			return Grant{}, errors.New("grant roots must be absolute")
 		}
-		canonical, resolved := canonicalizeRoot(root)
-		if opts.Recursive && !resolved {
-			return Grant{}, fmt.Errorf("%w: root %q must resolve to an existing path", ErrInvalidRecursiveGrant, root)
+		var canonical string
+		if opts.Recursive || server.usesCallRoot(rt) {
+			var resolveErr error
+			canonical, resolveErr = resolveExistingRoot(root)
+			if opts.Recursive && resolveErr != nil {
+				return Grant{}, fmt.Errorf("%w: root %q must resolve to an existing path", ErrInvalidRecursiveGrant, root)
+			}
+		}
+		if canonical == "" {
+			canonical = canonicalPath(root)
 		}
 		roots = append(roots, canonical)
 	}
@@ -1124,16 +1125,27 @@ func (p *Pool) connectLease(ctx context.Context, key leaseKey, server Server) (*
 	if err != nil {
 		return nil, err
 	}
-	return &lease{token: randomToken(), server: key.server, root: key.root, session: key.session, configHash: hash, conn: conn, pool: p, refs: 1}, nil
+	return &lease{
+		token: randomToken(), server: key.server, root: key.root, session: key.session,
+		configHash: hash, fromCallRoot: server.usesCallRoot(runtime), conn: conn, pool: p, refs: 1,
+	}, nil
 }
 
 // ownedLease lets a host that hides _meta recover a lease without dispatch.
-func (p *Pool) ownedLease(serverID, root, session string) string {
-	root = canonicalPath(root)
+func (p *Pool) ownedLease(serverID, path, session string) string {
+	root := canonicalPath(path)
+	var callRoot string
+	if localAbsoluteRoot(path) {
+		callRoot, _ = resolveExistingRoot(path)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, l := range p.leases {
-		if l.server != serverID || l.root != root || l.session != session {
+		leaseRoot := root
+		if l.fromCallRoot {
+			leaseRoot = callRoot
+		}
+		if l.server != serverID || l.root != leaseRoot || l.session != session {
 			continue
 		}
 		l.mu.Lock()
@@ -1302,18 +1314,23 @@ func (p *Pool) Call(ctx context.Context, req CallRequest) (result *mcp.CallToolR
 	if p.Trust != "agent" && req.ExpectedSchemaHash != "" && req.ExpectedSchemaHash != selected.SchemaHash {
 		return nil, "", ErrChanged
 	}
-	var root string
-	rootResolved := true
+	var root, recursiveRoot string
 	if server.usesCallRoot(runtime) {
 		root, err = server.approvedCWD(req.Root)
 		if err != nil {
 			return nil, "", err
 		}
+		recursiveRoot = root
 	} else {
-		root, rootResolved = canonicalizeRoot(req.Root)
+		root = canonicalPath(req.Root)
+		if p.Trust != "agent" && slices.ContainsFunc(server.Grants, func(g Grant) bool {
+			return g.Tool == req.Tool && g.Recursive
+		}) {
+			recursiveRoot, _ = resolveExistingRoot(req.Root)
+		}
 	}
 	if p.Trust != "agent" {
-		if _, ok := server.allowed(req.Tool, selected.SchemaHash, root, req.Session, req.Arguments, rootResolved); !ok {
+		if _, ok := server.allowed(req.Tool, selected.SchemaHash, root, recursiveRoot, req.Session, req.Arguments); !ok {
 			return nil, "", ErrApproval
 		}
 	}
@@ -1402,7 +1419,7 @@ func (p *Pool) Call(ctx context.Context, req CallRequest) (result *mcp.CallToolR
 		return nil, "", ErrChanged
 	}
 	if p.Trust != "agent" {
-		if _, ok := server.allowed(req.Tool, schemaHash, root, req.Session, req.Arguments, rootResolved); !ok {
+		if _, ok := server.allowed(req.Tool, schemaHash, root, recursiveRoot, req.Session, req.Arguments); !ok {
 			return nil, "", ErrApproval
 		}
 	}
