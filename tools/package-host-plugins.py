@@ -80,7 +80,11 @@ for name in ['LICENSE', 'NOTICE.md', 'PROVENANCE.md', 'README.md', 'README.zh-CN
     if (root / name).is_file():
         shutil.copy2(root / name, out / name)
 (out / 'docs').mkdir()
-for name in ['WINDOWS.md', 'INSTALLATION.md', 'GATEWAY-MCP.md', 'RELEASE.md', 'LOCAL-QUICKSTART.md', 'GATEWAY-AUTH.md', 'HOST-ADAPTERS.md']:
+for name in (
+    'WINDOWS.md', 'INSTALLATION.md', 'GATEWAY-MCP.md', 'RELEASE.md',
+    'LOCAL-QUICKSTART.md', 'GATEWAY-AUTH.md', 'HOST-ADAPTERS.md',
+    'ADVISORY-LOCKS.md', 'RECURSIVE-GRANTS.md',
+):
     if (root / 'docs' / name).is_file():
         shutil.copy2(root / 'docs' / name, out / 'docs' / name)
 files = {str(path.relative_to(out)): hashlib.sha256(path.read_bytes()).hexdigest()

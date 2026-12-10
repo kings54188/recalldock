@@ -24,7 +24,7 @@ func TestMainCommandHelpIsConfigFree(t *testing.T) {
 		{"projects", "--help"}, {"projects", "current", "--help"},
 		{"projects", "list", "--help"}, {"projects", "consolidate", "--help"},
 		{"projects", "prune", "--help"}, {"store", "current", "--help"},
-		{"doctor", "--help"}, {"doctor", "repair", "--help"},
+		{"doctor", "--help"}, {"doctor", "locks", "--help"}, {"doctor", "repair", "--help"},
 		{"conflicts", "--help"}, {"conflicts", "scan", "--help"},
 		{"conflicts", "deferred", "--help"}, {"review", "--help"},
 		{"review", "resource-refresh", "--help"}, {"cloud", "--help"},

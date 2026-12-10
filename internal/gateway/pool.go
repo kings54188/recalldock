@@ -10,12 +10,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	"recalldock.local/recalldock/internal/filelock"
 	"recalldock.local/recalldock/internal/opsstore"
 )
 
@@ -299,21 +301,31 @@ func randomToken() string {
 }
 
 func canonicalPath(path string) string {
+	root, _ := canonicalizeRoot(path)
+	return root
+}
+
+func canonicalizeRoot(path string) (string, bool) {
 	if path == "" {
-		return ""
+		return "", false
 	}
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		cleaned := filepath.Clean(resolved)
-		if runtime.GOOS == "windows" && len(cleaned) >= 2 && cleaned[1] == ':' && cleaned[0] >= 'a' && cleaned[0] <= 'z' {
-			cleaned = strings.ToUpper(cleaned[:1]) + cleaned[1:]
-		}
-		return cleaned
+	resolved, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		path = resolved
 	}
+	return cleanRootPath(path), err == nil
+}
+
+func cleanRootPath(path string) string {
 	cleaned := filepath.Clean(path)
 	if runtime.GOOS == "windows" && len(cleaned) >= 2 && cleaned[1] == ':' && cleaned[0] >= 'a' && cleaned[0] <= 'z' {
 		cleaned = strings.ToUpper(cleaned[:1]) + cleaned[1:]
 	}
 	return cleaned
+}
+
+func localAbsoluteRoot(path string) bool {
+	return filepath.IsAbs(path) && (runtime.GOOS != "windows" || !strings.HasPrefix(filepath.Clean(path), `\\`))
 }
 
 func (p *Pool) registry() (Registry, error) { return ReadRegistry(p.RegistryPath) }
@@ -363,13 +375,11 @@ func writeRegistry(path string, reg Registry) error {
 }
 
 func (p *Pool) Update(fn func(*Registry) error) error {
-	// Create-only lock fails closed after a crashed writer; never steal by age.
-	lockPath := p.RegistryPath + ".lock"
-	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	lock, err := filelock.TryAcquire(p.RegistryPath + ".lock")
 	if err != nil {
-		return errors.New("registry lock unavailable; inspect before recovery")
+		return fmt.Errorf("registry lock unavailable: %w", err)
 	}
-	defer func() { lock.Close(); os.Remove(lockPath) }()
+	defer lock.Release()
 	reg, err := p.registry()
 	if err != nil {
 		return err
@@ -397,6 +407,47 @@ func backendCWD(runtime Runtime) string {
 	return cwd
 }
 
+func (s Server) usesCallRoot(rt Runtime) bool {
+	return rt.Type == "stdio" && rt.CWD == "" && len(s.CWDFromRoots) != 0
+}
+
+func (s Server) approvedCWD(path string) (string, error) {
+	invalid := errors.New("backend cwd root must be an existing local directory")
+	if !localAbsoluteRoot(path) {
+		return "", invalid
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || !localAbsoluteRoot(resolved) {
+		return "", invalid
+	}
+	root := cleanRootPath(resolved)
+	info, err := os.Lstat(root)
+	if err != nil || !info.IsDir() {
+		return "", invalid
+	}
+	// Compare against the operator's stored paths. Resolving those paths again
+	// could let a symlink replacement authorize a different directory.
+	if !slices.ContainsFunc(s.CWDFromRoots, func(dir string) bool { return cleanRootPath(dir) == root }) {
+		return "", fmt.Errorf("%w: tool root is outside the backend's cwd_from_roots", ErrApproval)
+	}
+	return root, nil
+}
+
+func (s Server) connectForCall(ctx context.Context, rt Runtime, root string) (*connection, error) {
+	if !s.usesCallRoot(rt) {
+		return connect(ctx, rt, backendCWD(rt))
+	}
+	// Recheck the canonical root at launch, after any wait to acquire a lease.
+	cwd, err := s.approvedCWD(root)
+	if err != nil {
+		return nil, err
+	}
+	if cwd != root {
+		return nil, ErrApproval
+	}
+	return connect(ctx, rt, cwd)
+}
+
 func (p *Pool) discoverWith(ctx context.Context, serverID string) (Server, Runtime, string, *connection, []opsstore.ToolRecord, error) {
 	reg, err := p.registry()
 	if err != nil {
@@ -412,7 +463,7 @@ func (p *Pool) discoverWith(ctx context.Context, serverID string) (Server, Runti
 	if !server.Enabled || !server.StartAllowed {
 		return Server{}, Runtime{}, "", nil, nil, ErrApproval
 	}
-	runtime, hash, err := server.Source.Read()
+	runtime, hash, err := server.executionConfig()
 	if err != nil {
 		return Server{}, Runtime{}, "", nil, nil, err
 	}
@@ -470,7 +521,7 @@ func (p *Pool) Discover(serverID string) (Server, []opsstore.ToolRecord, error) 
 	if ctx.Err() != nil {
 		return server, nil, ErrUnavailable
 	}
-	if _, currentHash, err := server.Source.Read(); err != nil || currentHash != hash {
+	if _, currentHash, err := server.executionConfig(); err != nil || currentHash != hash {
 		return server, nil, ErrChanged
 	}
 	previous, err := p.Ops.LoadCatalog(serverID)
@@ -488,6 +539,9 @@ func (p *Pool) Discover(serverID string) (Server, []opsstore.ToolRecord, error) 
 		current, ok := reg.Servers[serverID]
 		if !ok {
 			return ErrUnavailable
+		}
+		if !slices.Equal(current.CWDFromRoots, server.CWDFromRoots) {
+			return ErrChanged
 		}
 		if current.ConfigHash != hash {
 			changed = true
@@ -508,31 +562,54 @@ func (p *Pool) Discover(serverID string) (Server, []opsstore.ToolRecord, error) 
 		}
 		return server, nil, err
 	}
+	p.rememberDiscovery(serverID, hash, changed)
+	return server, records, nil
+}
+
+func (p *Pool) rememberDiscovery(serverID, hash string, changed bool) {
 	p.mu.Lock()
+	previous, tracked := p.serverConfigHash[serverID]
 	p.serverConfigHash[serverID] = hash
-	var invalidated []*pendingConnect
-	if changed {
-		p.serverGeneration[serverID]++
-		for key, pending := range p.pending {
-			if key.server == serverID {
-				pending.invalidated = true
-				invalidated = append(invalidated, pending)
-			}
-		}
+	var closing []*lease
+	var pending []*pendingConnect
+	if changed || tracked && previous != hash {
+		closing, pending = p.invalidateServerLocked(serverID)
 	}
 	p.mu.Unlock()
-	for _, pending := range invalidated {
-		pending.cancel()
+	drainInvalidatedServer(closing, pending)
+}
+
+// A separate gateway discover command can refresh the shared registry and
+// catalog. Check the current registry before replacing an observed identity so
+// a call holding a stale snapshot cannot retire the newer connections.
+func (p *Pool) observeCallConfig(serverID, hash string) error {
+	p.mu.Lock()
+	previous, tracked := p.serverConfigHash[serverID]
+	if !tracked {
+		p.serverConfigHash[serverID] = hash
 	}
-	for _, pending := range invalidated {
-		<-pending.done
+	p.mu.Unlock()
+	if !tracked || previous == hash {
+		return nil
 	}
-	return server, records, nil
+	lock := p.discoveryLock(serverID)
+	lock.Lock()
+	defer lock.Unlock()
+	reg, err := p.registry()
+	if err != nil {
+		return err
+	}
+	if reg.Servers[serverID].ConfigHash != hash {
+		return ErrChanged
+	}
+	p.rememberDiscovery(serverID, hash, false)
+	return nil
 }
 
 type GrantOptions struct {
 	Tool      string
 	ReadOnly  bool
+	Recursive bool
 	Roots     []string
 	Arguments any
 	Session   string
@@ -540,6 +617,9 @@ type GrantOptions struct {
 }
 
 func (p *Pool) Grant(serverID string, opts GrantOptions) (Grant, error) {
+	if err := validateGrantRecursion(opts.Recursive, opts.ReadOnly, opts.Roots); err != nil {
+		return Grant{}, err
+	}
 	reg, err := p.registry()
 	if err != nil {
 		return Grant{}, err
@@ -562,7 +642,7 @@ func (p *Pool) Grant(serverID string, opts GrantOptions) (Grant, error) {
 		return Grant{}, fmt.Errorf("tool %q not found in cached catalog; discover first", opts.Tool)
 	}
 	server := reg.Servers[serverID]
-	_, currentHash, err := server.Source.Read()
+	_, currentHash, err := server.executionConfig()
 	if err != nil {
 		return Grant{}, err
 	}
@@ -584,10 +664,14 @@ func (p *Pool) Grant(serverID string, opts GrantOptions) (Grant, error) {
 		if !filepath.IsAbs(root) {
 			return Grant{}, errors.New("grant roots must be absolute")
 		}
-		roots = append(roots, canonicalPath(root))
+		canonical, resolved := canonicalizeRoot(root)
+		if opts.Recursive && !resolved {
+			return Grant{}, fmt.Errorf("%w: root %q must resolve to an existing path", ErrInvalidRecursiveGrant, root)
+		}
+		roots = append(roots, canonical)
 	}
 	sort.Strings(roots)
-	grant := Grant{ID: "g-" + strings.TrimPrefix(randomToken(), "lease-"), Tool: record.Name, SchemaHash: record.SchemaHash, Roots: roots, ReadOnly: opts.ReadOnly}
+	grant := Grant{ID: "g-" + strings.TrimPrefix(randomToken(), "lease-"), Tool: record.Name, SchemaHash: record.SchemaHash, Roots: roots, ReadOnly: opts.ReadOnly, Recursive: opts.Recursive}
 	if !opts.ReadOnly {
 		if opts.Session == "" || opts.ExpiresAt == "" || opts.Arguments == nil {
 			return Grant{}, errors.New("side-effecting grants require --session, --expires and --arguments (exact JSON)")
@@ -599,16 +683,19 @@ func (p *Pool) Grant(serverID string, opts GrantOptions) (Grant, error) {
 		grant.Session, grant.ExpiresAt, grant.ArgumentsHash = opts.Session, until.UTC().Format(time.RFC3339), Fingerprint(opts.Arguments)
 	}
 	err = p.Update(func(reg *Registry) error {
-		server := reg.Servers[serverID]
-		if server.ConfigHash != currentHash {
-			server.Grants = nil
+		current := reg.Servers[serverID]
+		if !slices.Equal(current.CWDFromRoots, server.CWDFromRoots) {
+			return ErrChanged
 		}
-		server.ConfigHash = currentHash
-		if len(server.Grants) >= 512 {
+		if current.ConfigHash != currentHash {
+			current.Grants = nil
+		}
+		current.ConfigHash = currentHash
+		if len(current.Grants) >= 512 {
 			return errors.New("grant limit reached")
 		}
-		server.Grants = append(server.Grants, grant)
-		reg.Servers[serverID] = server
+		current.Grants = append(current.Grants, grant)
+		reg.Servers[serverID] = current
 		return nil
 	})
 	return grant, err
@@ -658,6 +745,12 @@ func (p *Pool) Remove(serverID string) error {
 
 func (p *Pool) CloseServer(serverID string) {
 	p.mu.Lock()
+	closing, pending := p.invalidateServerLocked(serverID)
+	p.mu.Unlock()
+	drainInvalidatedServer(closing, pending)
+}
+
+func (p *Pool) invalidateServerLocked(serverID string) ([]*lease, []*pendingConnect) {
 	p.serverGeneration[serverID]++
 	var closing []*lease
 	for token, l := range p.leases {
@@ -681,8 +774,10 @@ func (p *Pool) CloseServer(serverID string) {
 			pending = append(pending, pc)
 		}
 	}
-	p.mu.Unlock()
+	return closing, pending
+}
 
+func drainInvalidatedServer(closing []*lease, pending []*pendingConnect) {
 	for _, pc := range pending {
 		if pc.cancel != nil {
 			pc.cancel()
@@ -1016,7 +1111,7 @@ func (p *Pool) acquire(ctx context.Context, serverID, root, session string, serv
 
 // connectLease performs the slow part of acquire with p.mu released.
 func (p *Pool) connectLease(ctx context.Context, key leaseKey, server Server) (*lease, error) {
-	runtime, hash, err := server.Source.Read()
+	runtime, hash, err := server.executionConfig()
 	if err != nil {
 		return nil, err
 	}
@@ -1025,7 +1120,7 @@ func (p *Pool) connectLease(ctx context.Context, key leaseKey, server Server) (*
 	}
 	ctx, cancel := context.WithTimeout(ctx, server.Timeout())
 	defer cancel()
-	conn, err := connect(ctx, runtime, backendCWD(runtime))
+	conn, err := server.connectForCall(ctx, runtime, key.root)
 	if err != nil {
 		return nil, err
 	}
@@ -1185,13 +1280,12 @@ func (p *Pool) Call(ctx context.Context, req CallRequest) (result *mcp.CallToolR
 	if !filepath.IsAbs(req.Root) || req.Session == "" {
 		return nil, "", ErrApproval
 	}
-	root := canonicalPath(req.Root)
 	record, err := p.Ops.LoadCatalogTool(req.Server, req.Tool)
 	if err != nil {
 		return nil, "", errors.New("backend_not_discovered: refresh this server to cache the selected tool first")
 	}
 	selected := &record
-	runtime, hash, err := server.Source.Read()
+	runtime, hash, err := server.executionConfig()
 	if err != nil {
 		return nil, "", err
 	}
@@ -1199,14 +1293,27 @@ func (p *Pool) Call(ctx context.Context, req CallRequest) (result *mcp.CallToolR
 		p.CloseServer(req.Server)
 		return nil, "", ErrChanged
 	}
+	if err := p.observeCallConfig(req.Server, hash); err != nil {
+		return nil, "", err
+	}
 	if p.Trust != "agent" && server.ConfigHash != "" && hash != server.ConfigHash {
 		return nil, "", ErrApproval
 	}
 	if p.Trust != "agent" && req.ExpectedSchemaHash != "" && req.ExpectedSchemaHash != selected.SchemaHash {
 		return nil, "", ErrChanged
 	}
+	var root string
+	rootResolved := true
+	if server.usesCallRoot(runtime) {
+		root, err = server.approvedCWD(req.Root)
+		if err != nil {
+			return nil, "", err
+		}
+	} else {
+		root, rootResolved = canonicalizeRoot(req.Root)
+	}
 	if p.Trust != "agent" {
-		if _, ok := server.Allowed(req.Tool, selected.SchemaHash, root, req.Session, req.Arguments); !ok {
+		if _, ok := server.allowed(req.Tool, selected.SchemaHash, root, req.Session, req.Arguments, rootResolved); !ok {
 			return nil, "", ErrApproval
 		}
 	}
@@ -1264,7 +1371,7 @@ func (p *Pool) Call(ctx context.Context, req CallRequest) (result *mcp.CallToolR
 		callBaseCtx = transientCtx
 		cctx, cancel := context.WithTimeout(transientCtx, server.Timeout())
 		defer cancel()
-		fresh, err := connect(cctx, runtime, backendCWD(runtime))
+		fresh, err := server.connectForCall(cctx, runtime, root)
 		if err != nil {
 			return nil, "", err
 		}
@@ -1295,7 +1402,7 @@ func (p *Pool) Call(ctx context.Context, req CallRequest) (result *mcp.CallToolR
 		return nil, "", ErrChanged
 	}
 	if p.Trust != "agent" {
-		if _, ok := server.Allowed(req.Tool, schemaHash, root, req.Session, req.Arguments); !ok {
+		if _, ok := server.allowed(req.Tool, schemaHash, root, req.Session, req.Arguments, rootResolved); !ok {
 			return nil, "", ErrApproval
 		}
 	}

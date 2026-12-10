@@ -121,7 +121,11 @@ def main():
         if src.is_file():
             shutil.copy2(src, pkg / fn)
     (pkg / 'docs').mkdir()
-    for fn in ('WINDOWS.md', 'INSTALLATION.md', 'GATEWAY-MCP.md', 'RELEASE.md', 'LOCAL-QUICKSTART.md', 'GATEWAY-AUTH.md', 'HOST-ADAPTERS.md'):
+    for fn in (
+        'WINDOWS.md', 'INSTALLATION.md', 'GATEWAY-MCP.md', 'RELEASE.md',
+        'LOCAL-QUICKSTART.md', 'GATEWAY-AUTH.md', 'HOST-ADAPTERS.md',
+        'ADVISORY-LOCKS.md', 'RECURSIVE-GRANTS.md',
+    ):
         src = root / 'docs' / fn
         if src.is_file():
             shutil.copy2(src, pkg / 'docs' / fn)

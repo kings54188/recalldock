@@ -89,6 +89,8 @@ PLAN_SHA256="replace-with-plan-sha256"
 
 ## 5. Upgrading
 
+When switching between create-only and advisory locks, schedule downtime and follow the lock migration steps. [Advisory lock migration](ADVISORY-LOCKS.md)
+
 1. Back up both SQLite databases first:
    ```sh
    recalldock backup --json
@@ -103,6 +105,9 @@ PLAN_SHA256="replace-with-plan-sha256"
 ## 6. Protected Rollback & Uninstalling
 
 ### Protected Rollback
+
+Before returning to a create-only build, clear the retained lock files during downtime. [Advisory lock rollback](ADVISORY-LOCKS.md#roll-back-to-create-only-locks)
+
 ```sh
 BACKUP_NAME="replace-with-backup-dir-name"
 recalldock setup --rollback --backup "$HOME/.local/state/recalldock/backups/$BACKUP_NAME"

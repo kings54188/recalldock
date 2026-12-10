@@ -167,7 +167,8 @@ func NewServer(p *Pool) *server.MCPServer {
 			return nil, ErrApproval
 		}
 		if r.GetBool("refresh", false) {
-			if _, _, err := p.Discover(id); err != nil {
+			cfg, _, err = p.Discover(id)
+			if err != nil {
 				return nil, err
 			}
 		}
@@ -179,11 +180,12 @@ func NewServer(p *Pool) *server.MCPServer {
 			if err != nil {
 				return nil, err
 			}
-			_, hash, err := cfg.Source.Read()
+			_, hash, err := cfg.executionConfig()
 			if err != nil {
 				return nil, err
 			}
 			if hash != selected.ConfigHash {
+				p.CloseServer(id)
 				return nil, ErrChanged
 			}
 			return boundedResult(selected, 128<<10)

@@ -72,6 +72,44 @@ recalldock gateway discover --server my-lsp
 - **`tools_find` & `tools_call` pick it up live**: You do **not** need to restart an already-running `recalldock gateway serve` process for `tools_find`, `tools_describe`, or `tools_call` to see newly registered & discovered servers (`Pool` reads `gateway.json` live).
 - **No duplicate tools on the agent**: The agent's tool list stays fixed at 7 tools.
 
+### Start a local stdio backend in the call root
+
+To opt in, set `cwd_from_roots` in the backend's operator registry entry in
+`gateway.json`. For a new backend, the same field works in the JSON definition
+passed to `gateway add --input`.
+
+```json
+{
+  "source": {"path": "/abs/config/mcp.json", "format": "json", "keys": ["mcpServers", "memory"]},
+  "enabled": true,
+  "start_allowed": true,
+  "stateful": true,
+  "cwd_from_roots": ["/abs/work/project-a", "/abs/work/project-b"]
+}
+```
+
+- An explicit `cwd` in the source definition takes priority. With an implicit
+  cwd and a nonempty `cwd_from_roots`, a local stdio backend starts in the
+  resolved `tools_call.root`. Omit the field or use an empty list for the
+  gateway's working directory fallback.
+- List the resolved absolute paths of the directories you approve, with each
+  directory listed individually. The gateway resolves symlinks and junctions in
+  the call root and requires an exact match with a configured directory before
+  launching the backend. A missing directory, a file, an unlisted target, or a
+  Windows UNC path is rejected.
+- In `agent` mode, registered tools keep their existing call authorization. In
+  `strict` mode, a matching tool grant is also required. The gateway checks
+  `cwd_from_roots` by exact directory even when the tool grant uses `*` or
+  `--recursive`.
+- `gateway discover` and `tools_describe(refresh=true)` use the explicit
+  source cwd or the gateway's working directory. Calls still check the live
+  tool schema against the discovered catalog, including when a backend's
+  schema depends on its cwd.
+- A RecallDock memory backend started through stdio resolves its project from
+  the local marker and the binding in its SQLite store.
+- HTTP and SSE continue using their configured endpoint and headers. The call
+  root stays local to the gateway's authorization and lease handling.
+
 ---
 
 ## 4. What Happens When You Remove an MCP Server?
@@ -91,6 +129,8 @@ recalldock gateway discover --server my-lsp
   ```
 - **Uninstall the underlying MCP binary while leaving it registered**:
   `tools_call` / `gateway discover` returns `backend_unavailable` cleanly without crashing or falling back to another server.
+- **Move or delete the referenced source configuration**:
+  `gateway list` sets `source_missing: true` for the entry. Use `gateway check` to test whether each source definition resolves.
 - **Re-install or re-add the same server name later**:
   Old cached tool catalogs and grants are gone; run `recalldock gateway add` + `gateway discover` cleanly.
 
@@ -98,11 +138,12 @@ recalldock gateway discover --server my-lsp
 
 ## 5. What Happens When Command, Args, Env, or Tool Schema Changes?
 
-Because `gateway.json` references your source configuration rather than duplicating secrets, editing the underlying file changes its **Execution Config Hash (v2)**:
+The execution config hash covers the resolved source settings (v2) and the
+`cwd_from_roots` setting for stdio backends that opt in.
 
-1. **Command / args / env value / transport changed**:
-   - The running Gateway computes the live config hash on `tools_describe` / `tools_call` and immediately closes old leases and rejects execution with `configuration_or_schema_changed` (`ErrChanged`).
-   - Fix: Run `recalldock gateway discover --server my-lsp`.
+1. **Command, args, env value, transport, cwd, or approved cwd directories changed**
+   - The running gateway compares the live config hash with the catalog on exact-tool `tools_describe` and `tools_call`. On a mismatch it retires old leases and reports `configuration_or_schema_changed` (`ErrChanged`).
+   - Run `recalldock gateway discover --server my-lsp` or use `tools_describe` with `refresh=true` to refresh the catalog. An old token returns `lease_not_available` after rediscovery retires its lease. Strict mode requires a new grant for the reviewed configuration.
 2. **Backend MCP updated and changed a tool's parameter schema (`SchemaHash` mismatch)**:
    - Even if `Command` and `Args` stayed identical, `tools_call` inspects the live `tools/list` response before executing the call and fails closed if the schema changed!
    - Fix: Run `recalldock gateway discover --server my-lsp` (and in `--trust strict` mode, inspect and re-run `gateway grant`).
@@ -115,3 +156,10 @@ Because `gateway.json` references your source configuration rather than duplicat
 
 - **`--trust agent` (default)**: Recommended for single-user local workstations. Once you register, enable, and `discover` a backend, your trusted local agent can invoke discovered tools for absolute workspace roots without per-tool grant prompts—while live config/schema hashes and lease isolation remain enforced.
 - **`--trust strict`**: Intended for minimal privilege or shared setups. Every backend tool requires an explicit `recalldock gateway grant` binding tool name, exact schema hash, allowed `--root` directories (plus exact `--arguments`, `--session`, `--expires` for write/side-effecting tools). Run `recalldock gateway doctor` to find stale grants.
+
+Strict grants match named roots exactly by default. An operator can opt in to
+descendant coverage for a concrete absolute root with `--read-only --recursive`.
+`ReadOnly` records the operator's declaration and acceptance of risk. The
+backend can still cause side effects during execution. A backend's
+`readOnlyHint` is advisory and requires independent evidence. See
+[Recursive tool grants](RECURSIVE-GRANTS.md).

@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"recalldock.local/recalldock/internal/filelock"
 )
 
 func TestRegisteredProjectBindingMatrix(t *testing.T) {
@@ -251,16 +253,23 @@ func TestBindingRejectsUnsafeRootAndOtherWriters(t *testing.T) {
 	if err := os.Mkdir(hidden, 0700); err != nil {
 		t.Fatal(err)
 	}
-	lock := filepath.Join(hidden, ".binding.lock")
-	if err := os.WriteFile(lock, []byte("other"), 0600); err != nil {
+	path := filepath.Join(hidden, ".binding.lock")
+	lock, err := filelock.TryAcquire(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.BindProjectRoot(p.ID, root); err == nil {
-		t.Fatal("other writer's lock ignored")
+	defer lock.Release()
+	if _, err := s.BindProjectRoot(p.ID, root); !errors.Is(err, filelock.ErrUnavailable) {
+		t.Fatalf("binding while locked: %v", err)
 	}
-	body, _ := os.ReadFile(lock)
-	if string(body) != "other" {
-		t.Fatal("other writer's lock changed")
+	if err := lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BindProjectRoot(p.ID, root); err != nil {
+		t.Fatalf("binding after release: %v", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("binding lock path should remain: %v", err)
 	}
 }
 

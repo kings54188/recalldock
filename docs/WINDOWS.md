@@ -99,6 +99,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\install-windows.
 
 ## Upgrading, Protected Rollback & Uninstalling
 
+When switching between create-only and advisory locks, schedule downtime and follow the lock migration and cleanup steps. [Advisory lock migration](ADVISORY-LOCKS.md)
+
 1. Back up both SQLite databases before upgrading:
    ```powershell
    recalldock backup --json

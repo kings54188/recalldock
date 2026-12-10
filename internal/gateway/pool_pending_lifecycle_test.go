@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"recalldock.local/recalldock/internal/filelock"
 	"recalldock.local/recalldock/internal/opsstore"
 )
 
@@ -1611,16 +1613,17 @@ func TestDiscoverUpdateFailureRestoresPreviousCatalog(t *testing.T) {
 	if err := os.WriteFile(source.Path, body, 0600); err != nil {
 		t.Fatal(err)
 	}
-	lockPath := p.RegistryPath + ".lock"
-	if err := os.WriteFile(lockPath, nil, 0600); err != nil {
+	lock, err := filelock.TryAcquire(p.RegistryPath + ".lock")
+	if err != nil {
 		t.Fatal(err)
 	}
+	defer lock.Release()
 	_, _, discoverErr := p.Discover("test")
-	if err := os.Remove(lockPath); err != nil {
+	if err := lock.Release(); err != nil {
 		t.Fatal(err)
 	}
-	if discoverErr == nil {
-		t.Fatal("Discover unexpectedly committed while the registry lock was unavailable")
+	if !errors.Is(discoverErr, filelock.ErrUnavailable) {
+		t.Fatalf("Discover while the registry was locked: %v", discoverErr)
 	}
 	current, err := p.Ops.LoadCatalogTool("test", "echo")
 	if err != nil {

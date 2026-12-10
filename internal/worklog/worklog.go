@@ -7,13 +7,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"recalldock.local/recalldock/internal/memorypolicy"
 	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"recalldock.local/recalldock/internal/filelock"
+	"recalldock.local/recalldock/internal/memorypolicy"
 )
 
 const SummaryLimit = 2048
@@ -212,9 +214,8 @@ func render(root string, generation int64, cp Checkpoint) ([]byte, error) {
 	return []byte(summary.String()), nil
 }
 
-// Save is generation-checked and cross-process serialized. Stale locks are not
-// stolen by timeout: inspect active processes before manual recovery. Individual
-// file replacement is atomic; an error after rename requires rereading state.
+// Save is generation-checked and serialized across processes with an advisory
+// lock. File replacement is atomic. After a post-rename error, reread state.
 func Save(root, lane string, expected int64, cp Checkpoint) (int64, error) {
 	if expected < 0 || expected == int64(^uint64(0)>>1) {
 		return 0, ErrGeneration
@@ -228,11 +229,11 @@ func Save(root, lane string, expected int64, cp Checkpoint) (int64, error) {
 		return 0, err
 	}
 	lockPath := filepath.Join(filepath.Dir(path), ".checkpoint.lock")
-	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	lock, err := filelock.TryAcquire(lockPath)
 	if err != nil {
-		return 0, fmt.Errorf("checkpoint lock unavailable; inspect before recovery: %w", err)
+		return 0, fmt.Errorf("checkpoint lock unavailable: %w", err)
 	}
-	defer func() { lock.Close(); os.Remove(lockPath) }()
+	defer lock.Release()
 	generation := int64(0)
 	f, err := openCheckpoint(path)
 	if err == nil {

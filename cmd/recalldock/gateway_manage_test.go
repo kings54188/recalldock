@@ -9,6 +9,40 @@ import (
 	"testing"
 )
 
+func TestGatewayListMarksMissingSource(t *testing.T) {
+	dir := t.TempDir()
+	registry, source := filepath.Join(dir, "gateway.json"), filepath.Join(dir, "source.json")
+	if err := os.WriteFile(source, []byte(`{"mcpServers":{"probe":{"command":"echo"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runGateway([]string{"add", "--registry", registry, "--server", "probe", "--source-file", source, "--keys", "mcpServers,probe"}); err != nil {
+		t.Fatal(err)
+	}
+	checkList := func(wantMissing bool) {
+		t.Helper()
+		out, _ := captureOutput(t, func() {
+			if err := runGateway([]string{"list", "--registry", registry}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		var entries []struct {
+			Path    string `json:"source_path"`
+			Missing bool   `json:"source_missing"`
+		}
+		if err := json.Unmarshal([]byte(out), &entries); err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].Path != source || entries[0].Missing != wantMissing {
+			t.Fatalf("want source_missing=%v for %s, got %s", wantMissing, source, out)
+		}
+	}
+	checkList(false)
+	if err := os.Rename(source, filepath.Join(dir, "moved.json")); err != nil {
+		t.Fatal(err)
+	}
+	checkList(true)
+}
+
 func TestGatewayCLIAddListScanAndSecretRedaction(t *testing.T) {
 	home := t.TempDir()
 	dataDir := filepath.Join(home, "rd-data")

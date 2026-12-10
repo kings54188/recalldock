@@ -8,10 +8,38 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"recalldock.local/recalldock/internal/filelock"
 )
 
 func checkpointFixture() Checkpoint {
 	return Checkpoint{Goal: "Synthetic task", Next: []string{"Verify current files"}, Summary: "One bounded milestone", Details: "Only selected facts and evidence references, not a raw log."}
+}
+
+func TestCheckpointSaveUsesAdvisoryLock(t *testing.T) {
+	root := t.TempDir()
+	_, checkpointPath, err := paths(root, "lane", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(filepath.Dir(checkpointPath), ".checkpoint.lock")
+	lock, err := filelock.TryAcquire(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	if _, err := Save(root, "lane", 0, checkpointFixture()); !errors.Is(err, filelock.ErrUnavailable) {
+		t.Fatalf("checkpoint save while locked: %v", err)
+	}
+	if err := lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if generation, err := Save(root, "lane", 0, checkpointFixture()); err != nil || generation != 1 {
+		t.Fatalf("checkpoint save after release: generation=%d, err=%v", generation, err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("checkpoint lock path should remain: %v", err)
+	}
 }
 
 func TestCheckpointCASAndBoundedReads(t *testing.T) {

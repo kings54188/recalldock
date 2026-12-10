@@ -2158,6 +2158,7 @@ func TestGeminiAndCodexHelpersErrorPaths(t *testing.T) {
 	t.Run("upsertCodexEngramBlock from empty content", func(t *testing.T) {
 		resetSetupSeams(t)
 		// Force fallback path so output matches the constant.
+		t.Setenv("RECALLDOCK_DATA_DIR", "")
 		osExecutable = func() (string, error) { return "", errors.New("no executable") }
 		userHomeDir = func() (string, error) { return "", errors.New("no home") }
 

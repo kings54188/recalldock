@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"recalldock.local/recalldock/internal/filelock"
 	"recalldock.local/recalldock/internal/store"
 )
 
@@ -83,9 +84,16 @@ func (e *Exporter) GraphConfig() GraphConfigMode {
 	return e.config.GraphConfig
 }
 
+const vaultNamespace = "recalldock"
+
 // vaultRoot returns the {vault}/recalldock/ root path.
 func (e *Exporter) vaultRoot() string {
-	return filepath.Join(e.config.VaultPath, "recalldock")
+	return filepath.Join(e.config.VaultPath, vaultNamespace)
+}
+
+// ExportLockPath resolves the lock path within the managed vault namespace.
+func ExportLockPath(vault string) (string, error) {
+	return managedPath(filepath.Join(vault, vaultNamespace), ".export.lock")
 }
 
 // stateFilePath returns the path to the sync state JSON file.
@@ -128,15 +136,15 @@ func (e *Exporter) Export() (*ExportResult, error) {
 		}
 	}
 
-	lockPath, err := managedPath(engRoot, ".export.lock")
+	lockPath, err := ExportLockPath(e.config.VaultPath)
 	if err != nil {
 		return nil, err
 	}
-	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	lock, err := filelock.TryAcquire(lockPath)
 	if err != nil {
-		return nil, fmt.Errorf("export lock unavailable (running export or stale lock; inspect before removal): %w", err)
+		return nil, fmt.Errorf("export lock unavailable: %w", err)
 	}
-	defer func() { lock.Close(); os.Remove(lockPath) }()
+	defer lock.Release()
 
 	// ── Read incremental state ────────────────────────────────────────────────
 	if _, err := managedPath(engRoot, filepath.Base(e.stateFilePath())); err != nil {

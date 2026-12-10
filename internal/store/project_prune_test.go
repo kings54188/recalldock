@@ -22,13 +22,7 @@ func TestPruneMissingRegisteredIdentityProtectsExistingRoots(t *testing.T) {
 	if s.PruneMissingRegisteredProject(p.ID, true) == nil {
 		t.Fatal("existing root removed")
 	}
-	if e = os.Remove(filepath.Join(root, ".recalldock", "root.json")); e != nil {
-		t.Fatal(e)
-	}
-	if e = os.Remove(filepath.Join(root, ".recalldock")); e != nil {
-		t.Fatal(e)
-	}
-	if e = os.Remove(root); e != nil {
+	if e = os.Rename(root, filepath.Join(filepath.Dir(root), "moved")); e != nil {
 		t.Fatal(e)
 	}
 	if e = s.PruneMissingRegisteredProject(p.ID, false); e != nil {

@@ -1,10 +1,12 @@
 package obsidian
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"recalldock.local/recalldock/internal/filelock"
 	"recalldock.local/recalldock/internal/store"
 )
 
@@ -93,16 +95,28 @@ func TestExportLockRefusesAnotherWriter(t *testing.T) {
 	if err := os.Mkdir(root, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".export.lock"), []byte("other-writer"), 0600); err != nil {
+	path := filepath.Join(root, ".export.lock")
+	if err := os.WriteFile(path, []byte("previous marker"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	e := NewExporter(&mockStore{exportData: &store.ExportData{}, stats: &store.Stats{}}, ExportConfig{VaultPath: vault})
-	if _, err := e.Export(); err == nil {
-		t.Fatal("must not ignore another process's lock")
+	lock, err := filelock.TryAcquire(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	body, _ := os.ReadFile(filepath.Join(root, ".export.lock"))
-	if string(body) != "other-writer" {
-		t.Fatal("another writer's lock was modified")
+	defer lock.Release()
+	e := NewExporter(&mockStore{exportData: &store.ExportData{}, stats: &store.Stats{}}, ExportConfig{VaultPath: vault})
+	if _, err := e.Export(); !errors.Is(err, filelock.ErrUnavailable) {
+		t.Fatalf("export while locked: %v", err)
+	}
+	if err := lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Export(); err != nil {
+		t.Fatalf("export after release: %v", err)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil || string(body) != "previous marker" {
+		t.Fatalf("export changed or removed the lock file: %q, %v", body, err)
 	}
 }
 

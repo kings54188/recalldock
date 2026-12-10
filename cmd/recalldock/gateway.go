@@ -52,7 +52,7 @@ Subcommands:
   doctor [--registry PATH]
   add --server ID (--input ABS_JSON | --source-file ABS_PATH --keys k1,k2 [--format json|toml|yaml]) [--host HOST] [--description TEXT] [--enable] [--stateful] [--registry PATH]
   discover --server ID [--registry PATH]
-  grant --server ID --tool TOOL --root PATH [--read-only | --arguments ABS_JSON --session ID --expires RFC3339] [--registry PATH]
+  grant --server ID --tool TOOL --root PATH (--read-only [--recursive] | --arguments ABS_JSON --session ID --expires RFC3339) [--registry PATH]
   revoke --server ID --tool TOOL [--registry PATH]
   enable|disable|remove --server ID [--registry PATH]`)
 }
@@ -74,7 +74,7 @@ func runGateway(args []string) (err error) {
 		"doctor":   "--registry",
 		"add":      "--registry --server --input --source-file --format --keys --description --host --enable --stateful",
 		"discover": "--registry --server",
-		"grant":    "--registry --server --tool --root --read-only --arguments --session --expires",
+		"grant":    "--registry --server --tool --root --read-only --recursive --arguments --session --expires",
 		"revoke":   "--registry --server --tool",
 		"enable":   "--registry --server",
 		"disable":  "--registry --server",
@@ -87,7 +87,7 @@ func runGateway(args []string) (err error) {
 	var valueFlags, boolFlags []string
 	for _, key := range strings.Fields(allowed) {
 		switch key {
-		case "--read-only", "--enable", "--stateful", "--json":
+		case "--read-only", "--recursive", "--enable", "--stateful", "--json":
 			boolFlags = append(boolFlags, key)
 		default:
 			valueFlags = append(valueFlags, key)
@@ -98,6 +98,9 @@ func runGateway(args []string) (err error) {
 		return err
 	}
 	values, flags := options.Values, options.Flags
+	if flags["--recursive"] && !flags["--read-only"] {
+		return errors.New("--recursive requires --read-only")
+	}
 	host, hostSession, trust := values["--host"], values["--host-session"], values["--trust"]
 	if value, present := values["--host"]; present && value != "codex" && value != "claude-code" && value != "dsh" && value != "antigravity" {
 		return errors.New("invalid gateway host")
@@ -157,15 +160,16 @@ func runGateway(args []string) (err error) {
 	}
 	if sub == "list" {
 		type item struct {
-			ID           string `json:"id"`
-			Host         string `json:"host,omitempty"`
-			Description  string `json:"description,omitempty"`
-			SourcePath   string `json:"source_path"`
-			Stateful     bool   `json:"stateful"`
-			Enabled      bool   `json:"enabled"`
-			StartAllowed bool   `json:"start_allowed"`
-			Trust        string `json:"trust"`
-			Grants       int    `json:"grants"`
+			ID            string `json:"id"`
+			Host          string `json:"host,omitempty"`
+			Description   string `json:"description,omitempty"`
+			SourcePath    string `json:"source_path"`
+			SourceMissing bool   `json:"source_missing,omitempty"`
+			Stateful      bool   `json:"stateful"`
+			Enabled       bool   `json:"enabled"`
+			StartAllowed  bool   `json:"start_allowed"`
+			Trust         string `json:"trust"`
+			Grants        int    `json:"grants"`
 		}
 		ids := make([]string, 0, len(reg.Servers))
 		for id := range reg.Servers {
@@ -175,16 +179,18 @@ func runGateway(args []string) (err error) {
 		items := []item{}
 		for _, id := range ids {
 			s := reg.Servers[id]
+			_, statErr := os.Stat(s.Source.Path)
 			items = append(items, item{
-				ID:           id,
-				Host:         s.Host,
-				Description:  s.Description,
-				SourcePath:   s.Source.Path,
-				Stateful:     s.Stateful,
-				Enabled:      s.Enabled,
-				StartAllowed: s.StartAllowed,
-				Trust:        trust,
-				Grants:       len(s.Grants),
+				ID:            id,
+				Host:          s.Host,
+				Description:   s.Description,
+				SourcePath:    s.Source.Path,
+				SourceMissing: os.IsNotExist(statErr),
+				Stateful:      s.Stateful,
+				Enabled:       s.Enabled,
+				StartAllowed:  s.StartAllowed,
+				Trust:         trust,
+				Grants:        len(s.Grants),
 			})
 		}
 		return json.NewEncoder(os.Stdout).Encode(items)
@@ -301,7 +307,15 @@ func runGateway(args []string) (err error) {
 				return err
 			}
 		}
-		grant, err := pool.Grant(id, gateway.GrantOptions{Tool: values["--tool"], ReadOnly: flags["--read-only"], Roots: []string{values["--root"]}, Arguments: arguments, Session: values["--session"], ExpiresAt: values["--expires"]})
+		grant, err := pool.Grant(id, gateway.GrantOptions{
+			Tool:      values["--tool"],
+			ReadOnly:  flags["--read-only"],
+			Recursive: flags["--recursive"],
+			Roots:     []string{values["--root"]},
+			Arguments: arguments,
+			Session:   values["--session"],
+			ExpiresAt: values["--expires"],
+		})
 		if err != nil {
 			return err
 		}

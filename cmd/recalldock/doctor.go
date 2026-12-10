@@ -11,6 +11,12 @@ import (
 )
 
 func cmdDoctor(cfg store.Config) {
+	if len(os.Args) > 2 && os.Args[2] == "locks" {
+		if err := runDoctorLocks(os.Args[3:], os.Stdout); err != nil {
+			fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 2 && os.Args[2] == "repair" {
 		cmdDoctorRepair(cfg)
 		return
@@ -109,6 +115,7 @@ func cmdDoctor(cfg store.Config) {
 func printDoctorUsage() {
 	fmt.Fprintln(os.Stdout, "usage: recalldock doctor [--json] [--project PROJECT] [--check CODE] [--silence-warning CODE]")
 	fmt.Fprintln(os.Stdout, "       recalldock doctor guards [--json] [--root ABS_PATH] [--lane EXACT_LANE] [--host HOST]")
+	fmt.Fprintln(os.Stdout, "       recalldock "+doctorLocksUsage)
 	fmt.Fprintln(os.Stdout, "       recalldock doctor repair --project PROJECT --check CODE (--plan|--dry-run|--apply)")
 	fmt.Fprintln(os.Stdout, "checks: "+strings.Join(diagnostic.RegisteredCodes(), ", "))
 }

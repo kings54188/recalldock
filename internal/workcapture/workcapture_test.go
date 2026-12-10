@@ -374,10 +374,12 @@ func TestCapturePrivacyRedactionAndSensitivePaths(t *testing.T) {
 func TestCaptureNonGitGracefulDowngrade(t *testing.T) {
 	plainDir := t.TempDir()
 	card, err := Capture(context.Background(), CaptureOptions{
-		CWD:            plainDir,
-		Host:           HostAuto,
-		AntigravityDir: t.TempDir(),
-		DSHSessionsDir: t.TempDir(),
+		CWD:               plainDir,
+		Host:              HostAuto,
+		AntigravityDir:    t.TempDir(),
+		DSHSessionsDir:    t.TempDir(),
+		ClaudeProjectsDir: t.TempDir(),
+		CodexSessionsDir:  t.TempDir(),
 	})
 	if err != nil {
 		t.Fatalf("non-git + no-session should gracefully downgrade, got error: %v", err)

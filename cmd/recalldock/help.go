@@ -20,7 +20,7 @@ var commandHelp = map[string]string{
 	"gateway list":                       "gateway list [--registry ABS_PATH] (metadata only; no database creation)",
 	"gateway add":                        "gateway add --server ID --input SERVER_JSON [--registry ABS_PATH] (original configuration reference; no grants)",
 	"gateway discover":                   "gateway discover --server ID [--registry ABS_PATH] (approved selected backend only; closes owned connection)",
-	"gateway grant":                      "gateway grant --server ID --tool NAME --root ABS_PATH (--read-only | --session GATEWAY_SESSION --expires RFC3339 --arguments ABS_JSON) [--registry ABS_PATH] (local operator permission)",
+	"gateway grant":                      "gateway grant --server ID --tool NAME --root ABS_PATH (--read-only [--recursive] | --session GATEWAY_SESSION --expires RFC3339 --arguments ABS_JSON) [--registry ABS_PATH] (local operator permission)",
 	"gateway revoke":                     "gateway revoke --server ID --tool NAME [--registry ABS_PATH]",
 	"gateway enable":                     "gateway enable --server ID [--registry ABS_PATH]",
 	"gateway disable":                    "gateway disable --server ID [--registry ABS_PATH]",
@@ -74,6 +74,7 @@ var commandHelp = map[string]string{
 	"store current":                      "store current [--directory PATH] [--json]",
 	"doctor":                             "doctor [--json] [--project PROJECT] [--check CODE] [--silence-warning CODE]",
 	"doctor guards":                      "doctor guards [--json] [--root ABS_PATH] [--lane EXACT_LANE] [--host HOST] [--gc [--dry-run]] (intent vs actual hook mount status, reason codes & continuity check; no DB init)",
+	"doctor locks":                       doctorLocksUsage,
 	"doctor repair":                      "doctor repair --project PROJECT --check CODE (--plan|--dry-run|--apply)",
 	"guards":                             "guards [status|enable|disable|set|allowlist|reset] (manage ~/.recalldock/guards.json runtime protection switches; zero background daemons)",
 	"guards status":                      "guards status [--json] [--root ABS_PATH] [--lane LANE] [--host HOST]",
@@ -195,6 +196,11 @@ func handleHelpCommand(args []string) bool {
 	fmt.Printf("usage: recalldock %s\n", commandHelp[command])
 	for _, child := range helpChildren(command) {
 		fmt.Printf("  recalldock %s\n", commandHelp[child])
+	}
+	if command == "gateway grant" {
+		fmt.Println(`--recursive requires --read-only and a concrete absolute root.
+--read-only records the operator's declaration and acceptance of risk. The backend can still cause side effects.
+A backend's readOnlyHint is advisory and requires independent evidence.`)
 	}
 	if command == "search" {
 		fmt.Println("Use -- before a literal query that contains help flags: recalldock search -- --help")

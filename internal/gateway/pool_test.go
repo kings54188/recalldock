@@ -10,8 +10,36 @@ import (
 	"testing"
 	"time"
 
+	"recalldock.local/recalldock/internal/filelock"
 	"recalldock.local/recalldock/internal/opsstore"
 )
+
+func TestRegistryUpdateUsesAdvisoryLock(t *testing.T) {
+	p := NewPool(filepath.Join(t.TempDir(), "gateway.json"), nil)
+	path := p.RegistryPath + ".lock"
+	lock, err := filelock.TryAcquire(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	updateCalled := false
+	update := func(*Registry) error {
+		updateCalled = true
+		return nil
+	}
+	if err := p.Update(update); !errors.Is(err, filelock.ErrUnavailable) || updateCalled {
+		t.Fatalf("registry update while locked: called=%t, err=%v", updateCalled, err)
+	}
+	if err := lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Update(update); err != nil || !updateCalled {
+		t.Fatalf("registry update after release: called=%t, err=%v", updateCalled, err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("registry lock path should remain: %v", err)
+	}
+}
 
 func poolFixture(t *testing.T, stateful bool) (*Pool, string, string) {
 	t.Helper()
@@ -266,8 +294,8 @@ func TestReconfiguredBackendCannotReuseOldLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.Lease = token
-	if _, _, err := p.Call(context.Background(), req); !errors.Is(err, ErrChanged) {
-		t.Fatalf("new configuration grant reused old backend connection: %v", err)
+	if _, _, err := p.Call(context.Background(), req); !errors.Is(err, ErrLease) {
+		t.Fatalf("rediscovery did not retire the previous lease: %v", err)
 	}
 	req.Lease = ""
 	if _, _, err := p.Call(context.Background(), req); err != nil {

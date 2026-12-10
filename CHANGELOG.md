@@ -4,6 +4,17 @@
 
 版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
 
+## 0.4.0 — 2026-12-11（只读递归授权与 advisory lock）
+
+- **fix(gateway)** 修复 Issue #9。经操作人在 `cwd_from_roots` 中逐项批准的调用 root 可作为本地 stdio 后端的工作目录，依赖工作目录的后端可以据此解析项目绑定。 [网关配置](docs/GATEWAY-MCP.md)
+- **feat(gateway)** 实现 PR #4 的只读递归授权。在 strict 模式下，默认仍精确匹配 root。操作人可对具体绝对目录使用 `--read-only --recursive`，授权范围涵盖解析后仍在目录树内的路径，其他 strict 校验继续生效。只读标记记录操作人对后端的信任，后端仍以自身权限运行，且可能产生副作用。 [递归授权文档](docs/RECURSIVE-GRANTS.md)
+- **feat(lock)** 实现 PR #3 的锁迁移。网关注册表、Markdown Work 检查点、项目绑定与 Obsidian 导出改用操作系统 advisory lock。进程退出后锁随句柄释放，锁文件保留。新增 `recalldock doctor locks` 检查已存在的目标锁文件。 [锁迁移文档](docs/ADVISORY-LOCKS.md)
+
+### 破坏性变更
+
+- **停机升级。** 先备份 `recalldock.db` 与 `operations.db`，停止所有旧 RecallDock 进程并暂停会重启它们的宿主入口、Hook 和计划任务。旧版的 `O_EXCL` 独占建文件与新版的 advisory lock 之间没有互斥保证，且新版保留的锁文件会阻挡旧版写入。用新版 `recalldock doctor locks` 检查每个相关注册表、项目根和 vault，确认旧进程均已停止，再统一切换所有入口并恢复运行。 [停机升级步骤](docs/ADVISORY-LOCKS.md#upgrade)
+- **停机回滚。** 停止所有写入进程，先用新版 `doctor locks` 确认相关锁空闲，再移走迁移文档列出的锁文件，恢复旧版入口后重启。若已写入递归授权，回滚到旧版前也需移除注册表中的 `recursive` 字段。 [锁回滚步骤](docs/ADVISORY-LOCKS.md#roll-back-to-create-only-locks) · [授权配置回滚](docs/RECURSIVE-GRANTS.md)
+
 ## 0.3.30 — 2026-12-05（MCP 优先路由指令强化与查询/操作类代表工具均衡采样）
 
 - **feat(gateway):** 强化 `initialize.instructions` 首行与 `tools_find.description` 路由指令，明确要求优先通过 MCP 后端（`tools_find -> tools_describe -> tools_call`）完成能力调用，减少模型绕路编写临时 shell/DBus/curl 脚本。

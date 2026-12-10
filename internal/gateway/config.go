@@ -30,6 +30,8 @@ var (
 	envName        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
+var ErrInvalidRecursiveGrant = errors.New("invalid_recursive_grant: recursive grants require an operator read-only declaration and concrete roots")
+
 const ConfigLimit = 2 << 20
 
 type Source struct {
@@ -48,18 +50,20 @@ type Grant struct {
 	Session       string   `json:"session,omitempty"`
 	ExpiresAt     string   `json:"expires_at,omitempty"`
 	ReadOnly      bool     `json:"read_only"`
+	Recursive     bool     `json:"recursive,omitempty"`
 }
 
 type Server struct {
-	Host           string  `json:"host,omitempty"`
-	Description    string  `json:"description"`
-	Source         Source  `json:"source"`
-	Enabled        bool    `json:"enabled"`
-	StartAllowed   bool    `json:"start_allowed"`
-	ConfigHash     string  `json:"config_hash,omitempty"`
-	Stateful       bool    `json:"stateful"`
-	TimeoutSeconds int     `json:"timeout_seconds,omitempty"`
-	Grants         []Grant `json:"grants,omitempty"`
+	Host           string   `json:"host,omitempty"`
+	Description    string   `json:"description"`
+	Source         Source   `json:"source"`
+	Enabled        bool     `json:"enabled"`
+	StartAllowed   bool     `json:"start_allowed"`
+	ConfigHash     string   `json:"config_hash,omitempty"`
+	Stateful       bool     `json:"stateful"`
+	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
+	CWDFromRoots   []string `json:"cwd_from_roots,omitempty"`
+	Grants         []Grant  `json:"grants,omitempty"`
 }
 
 type Registry struct {
@@ -155,12 +159,20 @@ func ValidateRegistry(cfg Registry) error {
 		if server.Host != "" && server.Host != "claude-code" && server.Host != "codex" && server.Host != "dsh" && server.Host != "antigravity" {
 			return errors.New("invalid configured host")
 		}
+		for _, root := range server.CWDFromRoots {
+			if !localAbsoluteRoot(root) {
+				return errors.New("cwd_from_roots entries must be absolute local paths")
+			}
+		}
 		ids := map[string]bool{}
 		for _, g := range server.Grants {
 			if !serverName.MatchString(g.ID) || ids[g.ID] || g.Tool == "" || strings.Contains(g.Tool, "*") || len(g.SchemaHash) != 64 || len(g.Roots) == 0 {
 				return errors.New("invalid exact tool grant")
 			}
 			ids[g.ID] = true
+			if err := validateGrantRecursion(g.Recursive, g.ReadOnly, g.Roots); err != nil {
+				return err
+			}
 			if !g.ReadOnly && (len(g.ArgumentsHash) != 64 || g.Session == "" || g.ExpiresAt == "" || slices.Contains(g.Roots, "*")) {
 				return errors.New("side-effecting grants require exact arguments, root, session and expiry")
 			}
@@ -371,6 +383,17 @@ func (s Source) Read() (Runtime, string, error) {
 	return runtime, hash, nil
 }
 
+func (s Server) executionConfig() (Runtime, string, error) {
+	rt, hash, err := s.Source.Read()
+	if err == nil && rt.Type == "stdio" && len(s.CWDFromRoots) > 0 {
+		hash = Fingerprint(struct {
+			SourceHash   string
+			CWDFromRoots []string
+		}{hash, s.CWDFromRoots})
+	}
+	return rt, hash, err
+}
+
 func stdlibRuntimeGOOS() string { return runtime.GOOS }
 
 func (r Runtime) Environment() ([]string, error) {
@@ -423,9 +446,45 @@ func (s Server) Timeout() time.Duration {
 	return time.Duration(s.TimeoutSeconds) * time.Second
 }
 
+func validateGrantRecursion(recursive, readOnly bool, roots []string) error {
+	if recursive && (!readOnly || slices.Contains(roots, "*")) {
+		return ErrInvalidRecursiveGrant
+	}
+	return nil
+}
+
+func (g Grant) coversRoot(root string) bool {
+	if root == "" {
+		return false
+	}
+	if !g.Recursive {
+		return slices.Contains(g.Roots, root) || slices.Contains(g.Roots, "*")
+	}
+	if !filepath.IsAbs(root) || validateGrantRecursion(g.Recursive, g.ReadOnly, g.Roots) != nil {
+		return false
+	}
+	for _, granted := range g.Roots {
+		// Compare with the stored path. Resolving it again could follow a
+		// replacement link, and cleaning it could collapse a link followed by "..".
+		if !filepath.IsAbs(granted) || filepath.Clean(granted) != granted {
+			continue
+		}
+		rel, err := filepath.Rel(granted, root)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// Allowed checks grants against a canonical call root.
 func (s Server) Allowed(tool, schemaHash, root, session string, arguments any) (Grant, bool) {
+	return s.allowed(tool, schemaHash, root, session, arguments, true)
+}
+
+func (s Server) allowed(tool, schemaHash, root, session string, arguments any, rootResolved bool) (Grant, bool) {
 	for _, g := range s.Grants {
-		if g.Tool != tool || g.SchemaHash != schemaHash || (!slices.Contains(g.Roots, root) && !slices.Contains(g.Roots, "*")) {
+		if g.Tool != tool || g.SchemaHash != schemaHash || (g.Recursive && !rootResolved) || !g.coversRoot(root) {
 			continue
 		}
 		if g.Session != "" && g.Session != session {

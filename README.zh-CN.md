@@ -39,6 +39,7 @@ RecallDock 用一个单二进制程序配合两个独立 SQLite 数据库在本�
   - **7 是 Gateway 自身暴露的接口数量，不是你可使用的 MCP 服务器数量上限。** Gateway 登记表支持**最多 200 个 MCP 后端**，同时不影响宿主自己直连的 MCP。
   - **动态后端目录发现（0.3.29 新增）**：Gateway 用 **≤900 字节**的一份摘要告诉宿主当前启用了哪些后端——不启动任何后端进程、不倾倒 Schema，Agent 一开始就知道该找哪个工具。
   - **防绕路路由与双桶工具采样（0.3.30 新增）**：网关指令引导 Agent 优先走 `tools_find → tools_describe → tools_call`，而不是临时绕路写 shell 脚本；代表工具按「查询/读取类 + 操作类」双桶均衡采样，保证关键工具在字节预算内露出，且每个启用后端都不会被截断漏掉。
+  - **只读递归授权（0.4.0 新增）**。在 strict 模式下，操作人可为信任的工具显式授权整个目录树，其余 strict 校验照常执行。 [递归授权文档](docs/RECURSIVE-GRANTS.md)
   - **不静默接管，权责清晰**：宿主原有直连 MCP 与 Gateway 托管后端严格区分，可通过只读命令 `recalldock gateway scan` 对比查看，再决定是否显式加入 Gateway。详细增删改与权限机制见 [docs/GATEWAY-MCP.md](docs/GATEWAY-MCP.md)。
 - **本地安全与隔离**：默认保存在 `~/.recalldock`（Linux）或 `%LOCALAPPDATA%\RecallDock`（Windows）。项目目录需显式绑定才会互通，安装前先预览并保存私有备份，保护既有配置不被擅自覆盖。
 
@@ -61,33 +62,33 @@ Codex、Antigravity 与 Claude Code 的真实 Windows 交互会话尚未实测�
 
 ## 下载与快速安装
 
-> **发布状态说明**：`0.3.30` 为当前正式公开发行版本，Linux 与 Windows 预编译安装包已发布于 [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.3.30)；也可以按下方步骤从源码直接编译使用。
+> 本源码版本为 `0.4.0`。对应的 Linux 与 Windows 安装包见 [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.4.0)。
 
-前往 [GitHub Releases](https://github.com/kings54188/recalldock/releases) 下载对应平台安装包及 `checksums.txt`。
+> **从 0.3.x 升级需要停机。** 切换到 advisory lock 之前，请停止所有 RecallDock 进程。预检与回滚步骤见 [锁迁移文档](docs/ADVISORY-LOCKS.md)。
 
 ### Linux (`x86_64` / `amd64`)
 
-1. 下载 `recalldock_0.3.30_linux_amd64.tar.gz` 与 `checksums.txt`，校验文件完整性：
+1. 下载 `recalldock_0.4.0_linux_amd64.tar.gz` 与 `checksums.txt`，校验文件完整性。
    ```sh
    sha256sum -c checksums.txt --ignore-missing
    ```
 2. 解压到固定的版本目录（安装后会引用其中运行时，请勿放在临时目录后再删）：
    ```sh
    mkdir -p ~/.local/share/recalldock/releases
-   tar -xzf recalldock_0.3.30_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
-   mv ~/.local/share/recalldock/releases/recalldock_0.3.30_linux_amd64 ~/.local/share/recalldock/releases/0.3.30
+   tar -xzf recalldock_0.4.0_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
+   mv ~/.local/share/recalldock/releases/recalldock_0.4.0_linux_amd64 ~/.local/share/recalldock/releases/0.4.0
    ```
 3. 运行引导安装命令（自动识别当前发布包路径、HOME 和已安装宿主，展示完整变更摘要和自动备份目录，由你确认 `[y/N]` 后才执行受保护安装）：
    ```sh
-   python3 ~/.local/share/recalldock/releases/0.3.30/tools/install-local.py --interactive
+   python3 ~/.local/share/recalldock/releases/0.4.0/tools/install-local.py --interactive
    ```
    完成后运行 `recalldock version` 验证。脚本化无交互参数、自定义 `--host`、升级与回滚方式见 [docs/INSTALLATION.md](docs/INSTALLATION.md)。
 
 ### Windows (`x64` / `amd64` 原生 —— 无需 WSL2、无需管理员权限)
 
-1. 下载 `recalldock_0.3.30_windows_amd64.zip` 与 `checksums.txt`，在 PowerShell 中与 `checksums.txt` 自动比对 SHA256：
+1. 下载 `recalldock_0.4.0_windows_amd64.zip` 与 `checksums.txt`，在 PowerShell 中校验 SHA256。
    ```powershell
-   $zip = "recalldock_0.3.30_windows_amd64.zip"
+   $zip = "recalldock_0.4.0_windows_amd64.zip"
    $actual = (Get-FileHash .\$zip -Algorithm SHA256).Hash.ToLower()
    $expected = ((Select-String -Path .\checksums.txt -Pattern "\b$([regex]::Escape($zip))$").Line -split '\s+')[0].ToLower()
    if ($actual -eq $expected) { "OK: SHA256 校验通过 ($actual)" } else { throw "SHA256 不匹配: $actual != $expected" }

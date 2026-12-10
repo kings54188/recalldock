@@ -39,6 +39,7 @@ RecallDock solves this locally in one Go binary backed by two independent SQLite
   - **7 is the Gateway interface tool count, NOT a limit on your MCP servers.** Up to **200 MCP backends** can be registered in the Gateway, alongside any host-direct MCP servers you keep enabled.
   - **Dynamic backend catalog (new in 0.3.29)**: The Gateway tells the host which backends are enabled in a summary of **≤900 bytes**—no backend processes started, no schemas dumped—so agents can discover the right tool immediately.
   - **MCP-first routing & balanced sampling (new in 0.3.30)**: Gateway instructions steer agents to `tools_find → tools_describe → tools_call` instead of ad-hoc shell workarounds, and representative tools are sampled in two buckets (query/read and action) so the useful tools surface within the byte budget, with no enabled backend left out.
+  - **Read-only recursive grants (new in 0.4.0).** In strict mode, operators can opt a trusted tool into a directory tree while keeping the other strict checks. [Recursive grants](docs/RECURSIVE-GRANTS.md)
   - **Explicit control, no silent takeover**: Host-configured MCP servers remain separate from Gateway-registered backends until you inspect them (`recalldock gateway scan`) and register what you want (`recalldock gateway add`). See [docs/GATEWAY-MCP.md](docs/GATEWAY-MCP.md) for adding, removing, updating, and permissions.
 - **Local & Safe**: Everything lives on your machine (`~/.recalldock` on Linux, `%LOCALAPPDATA%\RecallDock` on Windows). Projects require explicit directory binding, models cannot silently overwrite approved long-term knowledge, and installs always preview changes and save backups first.
 
@@ -61,33 +62,33 @@ A live interactive Windows session has not yet been run for Codex, Antigravity, 
 
 ## Download & Quick Install
 
-> **Release Status**: `0.3.30` is the current public release. Prebuilt Linux and Windows packages are available from [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.3.30); you can also build directly from source below.
+> This source tree is version `0.4.0`. For the corresponding Linux and Windows packages, see [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.4.0).
 
-Download the release archive for your OS and `checksums.txt` from [GitHub Releases](https://github.com/kings54188/recalldock/releases).
+> **Upgrading from 0.3.x requires downtime.** Stop all RecallDock processes before switching to the new advisory locks. Follow the preflight and rollback steps in the [lock migration guide](docs/ADVISORY-LOCKS.md).
 
 ### Linux (`x86_64` / `amd64`)
 
-1. Download `recalldock_0.3.30_linux_amd64.tar.gz` and `checksums.txt`, then verify:
+1. Download `recalldock_0.4.0_linux_amd64.tar.gz` and `checksums.txt`, then verify:
    ```sh
    sha256sum -c checksums.txt --ignore-missing
    ```
 2. Extract to a permanent versioned directory (do not delete this directory later):
    ```sh
    mkdir -p ~/.local/share/recalldock/releases
-   tar -xzf recalldock_0.3.30_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
-   mv ~/.local/share/recalldock/releases/recalldock_0.3.30_linux_amd64 ~/.local/share/recalldock/releases/0.3.30
+   tar -xzf recalldock_0.4.0_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
+   mv ~/.local/share/recalldock/releases/recalldock_0.4.0_linux_amd64 ~/.local/share/recalldock/releases/0.4.0
    ```
 3. Run the guided installer (auto-detects your release path, home directory, and installed hosts, shows every change and automatic backup path, and asks `[y/N]` before modifying anything):
    ```sh
-   python3 ~/.local/share/recalldock/releases/0.3.30/tools/install-local.py --interactive
+   python3 ~/.local/share/recalldock/releases/0.4.0/tools/install-local.py --interactive
    ```
    Verify with `recalldock version`. For scripted non-interactive install, custom `--host` flags, upgrade, and rollback options, see [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
 ### Windows (`x64` / `amd64` Native — No WSL2 or Admin Required)
 
-1. Download `recalldock_0.3.30_windows_amd64.zip` and `checksums.txt`, then verify the SHA256 against `checksums.txt` in PowerShell:
+1. Download `recalldock_0.4.0_windows_amd64.zip` and `checksums.txt`, then verify the SHA256 in PowerShell.
    ```powershell
-   $zip = "recalldock_0.3.30_windows_amd64.zip"
+   $zip = "recalldock_0.4.0_windows_amd64.zip"
    $actual = (Get-FileHash .\$zip -Algorithm SHA256).Hash.ToLower()
    $expected = ((Select-String -Path .\checksums.txt -Pattern "\b$([regex]::Escape($zip))$").Line -split '\s+')[0].ToLower()
    if ($actual -eq $expected) { "OK: SHA256 matches ($actual)" } else { throw "SHA256 mismatch: $actual != $expected" }

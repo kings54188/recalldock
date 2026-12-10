@@ -87,7 +87,7 @@ type quietLogger struct{}
 func (quietLogger) Infof(string, ...any)  {}
 func (quietLogger) Errorf(string, ...any) {}
 
-func connect(ctx context.Context, runtime Runtime, root string) (*connection, error) {
+func connect(ctx context.Context, runtime Runtime, cwd string) (*connection, error) {
 	life, cancel := context.WithCancel(context.Background())
 	c := &connection{cancel: cancel, progress: map[string]func(mcp.JSONRPCNotification){}}
 	var wire transport.Interface
@@ -109,7 +109,7 @@ func connect(ctx context.Context, runtime Runtime, root string) (*connection, er
 		cmd := exec.Command(command, runtime.Args...)
 		cmd.Dir = runtime.CWD
 		if cmd.Dir == "" {
-			cmd.Dir = root
+			cmd.Dir = cwd
 		}
 		if !filepath.IsAbs(cmd.Dir) {
 			cancel()
