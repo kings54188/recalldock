@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"recalldock.local/recalldock/internal/store"
 	mcppkg "github.com/mark3labs/mcp-go/mcp"
+	"recalldock.local/recalldock/internal/store"
 )
 
 func TestHandleCommitSessionReturnsCountsIDsAndResults(t *testing.T) {

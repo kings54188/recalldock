@@ -1,0 +1,22 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Exact synthetic credential fixtures and entropy-only constants"
+regexTarget = "line"
+paths = [
+  '''cmd/recalldock/cloud_runtime_authenticator_build_test.go''',
+  '''internal/cloud/auth/foundation_test.go''',
+  '''internal/cloud/cloudstore/dashboard_queries_test.go''',
+  '''internal/cloud/cloudstore/identity_storage_test.go''',
+  '''internal/privacy/p1_hardening_test.go''',
+  '''internal/store/retrieval.go''',
+]
+regexes = [
+  '''JWTSecret:\s+"test-jwt-secret-at-least-32-bytes-long"''',
+  '''rawToken := "egc_live_ab12cd34_secret"''',
+  '''"sync_id":\s+"obs-ab76f3e44c24859e"''',
+  '''egc_live_ab12cd34(?:[^A-Za-z0-9]|$)''',
+  '''synthAndReal := "testKey=sk-test-1234567890abcdefghijklmnop realKey=sk-live-RealProdKey9876543210ABCDEF"''',
+  '''SearchTokenEstimator\s*=\s*"engram-conservative-v1"''',
+]

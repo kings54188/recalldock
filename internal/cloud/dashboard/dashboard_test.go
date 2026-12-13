@@ -12,8 +12,8 @@ import (
 	"sync"
 	"testing"
 
-	"recalldock.local/recalldock/internal/cloud/cloudstore"
 	nethtml "golang.org/x/net/html"
+	"recalldock.local/recalldock/internal/cloud/cloudstore"
 )
 
 type parityStoreStub struct {

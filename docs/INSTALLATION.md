@@ -19,7 +19,7 @@ This guide covers standard Linux (`x86_64` / `amd64`) user-level installation wi
    tar -xzf recalldock_0.3.27_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
    mv ~/.local/share/recalldock/releases/recalldock_0.3.27_linux_amd64 ~/.local/share/recalldock/releases/0.3.27
    ```
-   > **Important**: `install-local.py` configures `~/.local/bin/recalldock` and host MCP entries to point to `runtime/recalldock` inside this extracted release directory. Keep the release folder in place until you upgrade or uninstall.
+   > **Important**: `install-local.py` configures `~/.local/bin/recalldock` to exec `runtime/recalldock` inside this extracted release directory, and points host MCP entries to `~/.local/bin/recalldock` so future upgrades switch all hosts atomically. Keep the release folder in place until you upgrade or uninstall.
 
 ---
 

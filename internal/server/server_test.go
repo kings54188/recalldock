@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"recalldock.local/recalldock/internal/store"
 	_ "modernc.org/sqlite"
+	"recalldock.local/recalldock/internal/store"
 )
 
 type stubListener struct{}

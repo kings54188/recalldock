@@ -215,7 +215,11 @@ func (s *Store) SearchDetailed(query string, opts SearchOptions) (*SearchRespons
 			}
 			hierarchyResults = filterSearchOptions(hierarchyResults, filterOpts)
 			if opts.MatchMode != "any" {
-				hierarchyResults = filterAllQueryTerms(hierarchyResults, response.QueryTerms)
+				if clauses, hasOR := splitExplicitORClauses(query); hasOR && !opts.RawFTS {
+					hierarchyResults = filterAnyClauseTerms(hierarchyResults, clauses)
+				} else {
+					hierarchyResults = filterAllQueryTerms(hierarchyResults, response.QueryTerms)
+				}
 			}
 			trace = append(trace, hierarchyTrace...)
 			candidates = fuseSearchCandidates(query, flatResults, hierarchyResults, hierarchyScores)
@@ -461,6 +465,37 @@ func filterSearchOptions(results []SearchResult, opts SearchOptions) []SearchRes
 	return filtered
 }
 
+func filterAnyClauseTerms(results []SearchResult, clauses []string) []SearchResult {
+	clauseTerms := make([][]string, 0, len(clauses))
+	for _, clause := range clauses {
+		terms, _ := literalQueryTerms(clause)
+		if len(terms) > 0 {
+			clauseTerms = append(clauseTerms, terms)
+		}
+	}
+	if len(clauseTerms) == 0 {
+		return results
+	}
+	filtered := make([]SearchResult, 0, len(results))
+	for _, result := range results {
+		text := strings.ToLower(result.Title + "\n" + result.Content + "\n" + result.Abstract + "\n" + result.Overview + "\n" + derefString(result.TopicKey))
+		for _, terms := range clauseTerms {
+			matched := true
+			for _, term := range terms {
+				if !containsSearchTerm(text, term) {
+					matched = false
+					break
+				}
+			}
+			if matched {
+				filtered = append(filtered, result)
+				break
+			}
+		}
+	}
+	return filtered
+}
+
 func filterAllQueryTerms(results []SearchResult, terms []string) []SearchResult {
 	filtered := make([]SearchResult, 0, len(results))
 	for _, result := range results {
@@ -493,6 +528,17 @@ func (s *Store) findHierarchyNodes(query string, opts SearchOptions, maxDepth in
 	queryGroups := literalQueryGroups(query)
 	if len(queryTerms) == 0 {
 		return nil, nil, nil
+	}
+	var clauseGroups [][][]string
+	if opts.MatchMode != "any" && !opts.RawFTS {
+		if clauses, hasOR := splitExplicitORClauses(query); hasOR {
+			clauseGroups = make([][][]string, 0, len(clauses))
+			for _, clause := range clauses {
+				if groups := literalQueryGroups(clause); len(groups) > 0 {
+					clauseGroups = append(clauseGroups, groups)
+				}
+			}
+		}
 	}
 	project, _ := NormalizeProject(opts.Project)
 	sqlQ := `SELECT sync_id, project, scope, path, ifnull(parent_path, ''), ifnull(abstract, ''), ifnull(overview, ''),
@@ -533,7 +579,19 @@ func (s *Store) findHierarchyNodes(query string, opts SearchOptions, maxDepth in
 			trace = append(trace, SearchTraceEntry{Stage: "hierarchy_nodes", Path: node.Path, Reason: "max_depth"})
 			continue
 		}
-		if !matchesQueryGroups(strings.ToLower(node.Path+"\n"+node.Abstract+"\n"+node.Overview), queryGroups, opts.MatchMode) {
+		nodeText := strings.ToLower(node.Path + "\n" + node.Abstract + "\n" + node.Overview)
+		if len(clauseGroups) > 0 {
+			matchedAny := false
+			for _, groups := range clauseGroups {
+				if matchesQueryGroups(nodeText, groups, "all") {
+					matchedAny = true
+					break
+				}
+			}
+			if !matchedAny {
+				continue
+			}
+		} else if !matchesQueryGroups(nodeText, queryGroups, opts.MatchMode) {
 			continue
 		}
 		score := hierarchyTextScore(queryTerms, node.Path, node.Abstract, node.Overview)

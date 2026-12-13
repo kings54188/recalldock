@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"recalldock.local/recalldock/internal/store"
 	mcppkg "github.com/mark3labs/mcp-go/mcp"
+	"recalldock.local/recalldock/internal/store"
 )
 
 // seedJudgeFixture creates a session, two observations, and a pending relation.

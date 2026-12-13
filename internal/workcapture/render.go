@@ -323,7 +323,11 @@ func buildGitSection(git *GitSnapshot, san *sanitizer) (string, string) {
 	}
 	var lines []string
 	head := nonEmptyOr(git.HeadShort, "(unknown)")
-	branch := nonEmptyOr(git.Branch, "(detached)")
+	fallbackBranch := "(detached)"
+	if head == "(unborn)" {
+		fallbackBranch = "(unborn)"
+	}
+	branch := nonEmptyOr(git.Branch, fallbackBranch)
 	lines = append(lines, fmt.Sprintf("Branch: %s | HEAD: %s", san.cleanText(branch), san.cleanText(head)))
 	if len(git.Status) == 0 {
 		lines = append(lines, "Status: clean")

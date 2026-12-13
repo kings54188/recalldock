@@ -21,7 +21,7 @@ The upgrade requires downtime. A legacy writer uses `O_EXCL` to create the file,
    /absolute/new-release/runtime/recalldock doctor locks --root /absolute/project --vault /absolute/vault --registry /absolute/gateway.json
    ```
 
-   `--root` defaults to the current directory and checks its binding and Markdown checkpoint lanes. Supply `--vault` to check an Obsidian export. The registry uses the same selection as `recalldock gateway`. An explicit `--registry` takes precedence over `RECALLDOCK_GATEWAY_REGISTRY` and the platform default.
+   When `--root` is omitted, the command resolves upward from the current directory to the nearest enclosing project `.recalldock` directory (stopping before `$HOME` and any enclosing Git repository boundary) and checks its binding and Markdown checkpoint lanes; pass `--root` to inspect an exact directory. Supply `--vault` to check an Obsidian export. The registry uses the same selection as `recalldock gateway`. An explicit `--registry` takes precedence over `RECALLDOCK_GATEWAY_REGISTRY` and the platform default.
 
    - `[idle]` means the command acquired and released the advisory lock. The file stays on disk. Use the process list to confirm that the old writers are stopped, since a legacy writer never takes an advisory lock.
    - `[held]` means an advisory lock was active at the time of the check. Keep the file in place and wait for its writer to stop before rechecking.

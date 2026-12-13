@@ -4,6 +4,18 @@
 
 版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
 
+## 0.4.1 — 2026-12-13（检索语义、SQLite 并发锁、CLI/网关体验与门禁修复）
+
+- **fix(store/search)** 修复中文混合检索含普通标点（如 `()`、`:`）或英文连接词（`and`/`or`）时被误判为 raw FTS 语法而跳过 `searchCJKRanked` 与子串兜底导致结果归零的问题；在默认非 `--raw-fts` 模式下支持独立大写 `OR` 分句析取（兼容纯英文如 `PostgreSQL OR RS256`、中文如 `连接池 OR 令牌`、中英混合及层级补充过滤），普通小写 `or` 仍按英语停用词处理，原生 `NEAR`/`NOT`/`*`/`^`/列过滤仍需显式 `--raw-fts`。 [使用指南](docs/USER-GUIDE.md)
+- **fix(store/sqlite)** 写命令（`save`/`import`/`projects create`/`store init` 等 `RequireExisting=false` 路径）打开 `recalldock.db` 时统一启用 `mode=rwc&_txlock=immediate`，避免 SQLite `DEFERRED` 事务读升级写绕过 `busy_timeout` 触发并发锁超时。
+- **fix(cli/search)** 修复 `recalldock search` 非 JSON 文本模式传入 `--include-stale`/`--trace`/`--explain-empty` 时正文摘要退化为重复标题且丢弃诊断信息的问题，补全空结果解释与 trace 文本输出。
+- **fix(gateway/version)** `recalldock gateway serve` 透传构建版本号至 MCP `initialize.result.serverInfo.version`，不再硬编码 `"1"`；`gateway doctor` 无过期授权时返回空数组 `"stale_grants":[]` 而非 `null`。
+- **fix(cli/work/setup)** `work doctor`/`work backup` 在未初始化 `operations.db` 时返回明确语义错误而非暴露底层 `lstat`；补齐 `gateway --help` 中的 `scan` 与 `search` 用法中的 `--raw-fts`/`--all`/`--match-mode`/`--profile`；`gateway add`/`work checkpoint` 的 JSON 校验错误保留字段上下文；`save` 超长错误包含实际长度上限；`work capture` 将无提交的 unborn Git 仓库正确显示为 `(unborn)` 而非 `(detached)`；清理 `internal/setup/agents.go` 中残留的上游 `engram` 安装指引并统一原生插件 manifest 版本。
+- **fix(gates/ai-flow)** 修复 `Makefile` `gate-fast` 在无 `tools/ai-flow.py` 的公开导出目录被 `test_ai_flow.py` 缺失硬阻断的问题，以及 `gate-full` 中 POSIX `test =` 无法通配匹配 Windows `MINGW64_NT*`/`MSYS_NT*` 的问题；修复私有 `ai-flow.py` 在 Wayland 下 `wl-copy` 继承管道导致 20 秒超时归档以及 `budget_exceeded` 后提高预算无法恢复 `build`/`review` 的问题。
+- **feat(install)** Linux 安装器 `tools/install-local.py` 将 Codex、Claude Code 与 DSH 的 Gateway 命令统一写入稳定入口 `~/.local/bin/recalldock`（而非版本固化的 `releases/<ver>/runtime/recalldock`），与 Windows 稳定入口策略保持一致，避免升级后跨宿主新旧 runtime 混跑，并保留完整的摘要 CAS 迁移与原子回滚能力。 [Linux 安装指南](docs/INSTALLATION.md)
+- **feat(store/search)** 为包含单汉字词项（如 `"池"`、`"池 pgxpool"`、`"池 OR RS256"`）的 CJK 检索补充同事务/只读快照内的受限子串兜底，在保持 `observations_cjk_fts` 索引格式与 2+ 字 BM25 排序不变的同时支持标题优先排序、ASCII 词边界校验、全部过滤条件与 `SearchPreview`/`SearchDetailed` 预算控制。
+- **feat(cli/doctor)** `recalldock doctor locks` 在未显式传入 `--root` 时，默认从当前目录向上解析最近的项目 `.recalldock` 元数据目录（遵守 `$HOME`、文件系统根、Git 仓库边界及 linked worktree 规则），避免在已绑定项目子目录下漏报锁文件；显式传入 `--root` 仍仅检查该精确目录。 [锁迁移文档](docs/ADVISORY-LOCKS.md)
+
 ## 0.4.0 — 2026-12-11（只读递归授权与 advisory lock）
 
 - **fix(gateway)** 修复 Issue #9。经操作人在 `cwd_from_roots` 中逐项批准的调用 root 可作为本地 stdio 后端的工作目录，依赖工作目录的后端可以据此解析项目绑定。 [网关配置](docs/GATEWAY-MCP.md)

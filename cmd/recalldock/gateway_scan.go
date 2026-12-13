@@ -192,10 +192,10 @@ func scanHostMCPConfigs(reg gateway.Registry, registryPath, homeOverride string,
 	}
 
 	type configTarget struct {
-		host     string
-		path     string
-		format   string
-		topKey   string
+		host   string
+		path   string
+		format string
+		topKey string
 	}
 	targets := []configTarget{
 		{"codex", filepath.Join(home, ".codex", "config.toml"), "toml", "mcp_servers"},

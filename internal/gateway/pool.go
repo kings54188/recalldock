@@ -28,6 +28,7 @@ type Pool struct {
 	Host          string // trusted launcher configuration, never a model argument
 	HostSessionID string
 	Trust         string // "agent" (local host delegate) or "strict" (exact grants)
+	ServerVersion string // reported in MCP initialize serverInfo.version; defaults to "1"
 	// CurrentSnapshotSlotKey optionally returns the active sidecar observer's
 	// deterministic_snapshot slot key (e.g. "session:<host>:<session_id>").
 	// When non-nil, MCP work_read excludes this slot so a running session never
@@ -1234,7 +1235,7 @@ func (p *Pool) StaleGrants() ([]StaleGrant, error) {
 	if err != nil {
 		return nil, err
 	}
-	var stale []StaleGrant
+	stale := []StaleGrant{}
 	for id, server := range reg.Servers {
 		if len(server.Grants) == 0 {
 			continue

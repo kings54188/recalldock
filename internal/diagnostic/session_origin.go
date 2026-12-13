@@ -41,7 +41,6 @@ func (c SessionOriginCheck) Run(ctx context.Context, scope Scope) (CheckResult, 
 	return okResult(c.Code(), evidence), nil
 }
 
-
 // NetworkBoundaryCheck reports the outbound surfaces that the local-only build
 // keeps disabled. It never dials: it only inspects configuration presence.
 type NetworkBoundaryCheck struct{}
@@ -72,4 +71,3 @@ func (c NetworkBoundaryCheck) Run(ctx context.Context, scope Scope) (CheckResult
 	// as evidence so an operator can clean stale shells without alarm noise.
 	return okResult(c.Code(), evidence), nil
 }
-

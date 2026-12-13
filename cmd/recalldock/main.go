@@ -993,7 +993,7 @@ func cmdTUI(cfg store.Config) {
 
 func cmdSearch(cfg store.Config) {
 	if len(os.Args) < 3 {
-		fmt.Fprintln(os.Stderr, "usage: recalldock search <query> [--type TYPE] [--project PROJECT] [--scope SCOPE] [--limit N] [--since DATE] [--until DATE] [--strategy flat|hierarchical|auto] [--detail l0|l1] [--token-budget N] [--root-path PATH] [--max-depth N] [--trace] [--explain-empty] [--include-stale] [--json]")
+		fmt.Fprintln(os.Stderr, "usage: recalldock search <query> [--type TYPE] [--project PROJECT | --all] [--scope SCOPE] [--limit N] [--match-mode all|any] [--raw-fts] [--profile PROFILE] [--since DATE] [--until DATE] [--strategy flat|hierarchical|auto] [--detail l0|l1] [--token-budget N] [--root-path PATH] [--max-depth N] [--trace] [--explain-empty] [--include-stale] [--json]")
 		exitFunc(1)
 	}
 
@@ -1156,9 +1156,40 @@ func cmdSearch(cfg store.Config) {
 
 	if len(results) == 0 {
 		fmt.Printf("No memories found for: %q\n", store.QueryPreview(query))
+		if detailed != nil {
+			if opts.ExplainEmpty {
+				if detailed.EmptyReason != "" {
+					fmt.Printf("Reason: %s\n", detailed.EmptyReason)
+				}
+				if detailed.DidYouMean != nil {
+					fmt.Printf("Did you mean: %q (#%d)\n", detailed.DidYouMean.Query, detailed.DidYouMean.ID)
+				}
+				if detailed.EmptyExplanation != nil {
+					if len(detailed.EmptyExplanation.Stages) > 0 {
+						parts := make([]string, 0, len(detailed.EmptyExplanation.Stages))
+						for _, st := range detailed.EmptyExplanation.Stages {
+							parts = append(parts, fmt.Sprintf("%s(in=%d,drop=%d,rem=%d)", st.Stage, st.Input, st.Dropped, st.Remaining))
+						}
+						fmt.Printf("Explain stages: %s\n", strings.Join(parts, " -> "))
+					}
+					for _, rel := range detailed.EmptyExplanation.Relaxations {
+						if enc, encErr := json.Marshal(rel.Parameters); encErr == nil {
+							fmt.Printf("Relaxation hint: %s (matches #%d)\n", string(enc), rel.CandidateID)
+						}
+					}
+				}
+			}
+			if opts.Trace {
+				fmt.Printf("Trace: strategy=%s flat=%d hierarchy_added=%d\n", detailed.StrategyUsed, detailed.RecallSummary.Flat, detailed.RecallSummary.HierarchyAdded)
+				for _, tr := range detailed.Trace {
+					fmt.Printf("  - %s #%d score=%.4f source=%s reason=%s\n", tr.Stage, tr.CandidateID, tr.Score, tr.ScoreSource, tr.Reason)
+				}
+			}
+		}
 		return
 	}
 
+	explicitDetail := options.Values["--detail"] != "" || opts.TokenBudget > 0
 	var output strings.Builder
 	fmt.Fprintf(&output, "Found %d memories:\n\n", len(results))
 	for i, r := range results {
@@ -1167,7 +1198,9 @@ func cmdSearch(cfg store.Config) {
 			project = fmt.Sprintf(" | project: %s", *r.Project)
 		}
 		content := r.SelectedContent
-		if content == "" && !detailedRequested {
+		if !explicitDetail && r.Content != "" {
+			content = r.Content
+		} else if content == "" && !detailedRequested {
 			content = truncate(r.Content, 300)
 		}
 		state := ""
@@ -1181,6 +1214,12 @@ func cmdSearch(cfg store.Config) {
 			i+1, r.ID, r.Type, r.Title,
 			truncate(content, 300),
 			timeutil.FormatLocal(r.CreatedAt), project, r.Scope, state)
+	}
+	if detailed != nil && opts.Trace {
+		fmt.Fprintf(&output, "Trace: strategy=%s flat=%d hierarchy_added=%d\n", detailed.StrategyUsed, detailed.RecallSummary.Flat, detailed.RecallSummary.HierarchyAdded)
+		for _, tr := range detailed.Trace {
+			fmt.Fprintf(&output, "  - %s #%d score=%.4f source=%s reason=%s\n", tr.Stage, tr.CandidateID, tr.Score, tr.ScoreSource, tr.Reason)
+		}
 	}
 	if _, err := fmt.Fprint(os.Stdout, output.String()); err != nil {
 		fatal(err)

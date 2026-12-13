@@ -1,6 +1,6 @@
 {
   "name": "recalldock",
-  "version": "0.1.0",
+  "version": "0.4.1",
   "description": "Local selective memory and bounded recovery, without automatic conversation capture.",
   "author": {
     "name": "RecallDock Local"

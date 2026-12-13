@@ -92,7 +92,7 @@ class InstallerTest(unittest.TestCase):
                 entry = next(e for e in plan['files'] if e['path'] == str(path))
                 text = i.m.render(entry, original.encode()).decode()
                 actual = tomllib.loads(text)['mcp_servers']['recalldock_gateway'] if host == 'codex' else json.loads(text)['mcpServers']['recalldock_gateway']
-                self.assertEqual(actual, dict(server, command=str(release / 'runtime/recalldock')))
+                self.assertEqual(actual, dict(server, command=str(home / '.local/bin/recalldock')))
                 self.assertEqual(path.read_text(), original)
 
     def test_existing_dsh_block_only_changes_runtime_command(self):
@@ -104,7 +104,7 @@ class InstallerTest(unittest.TestCase):
             plan = i.prepare(release, home, ['dsh'])
             entry = next(e for e in plan['files'] if e['path'] == str(path))
             rendered = i.m.render(entry, original.encode()).decode()
-            self.assertEqual(rendered, original.replace('"/old/runtime"', json.dumps(str(release / 'runtime/recalldock'))))
+            self.assertEqual(rendered, original.replace('"/old/runtime"', json.dumps(str(home / '.local/bin/recalldock'))))
 
     def test_antigravity_selection_only_prepares_native_plugin_install(self):
         with tempfile.TemporaryDirectory(prefix='recalldock-agy-selection-') as tmp:
@@ -439,6 +439,67 @@ class InstallerTest(unittest.TestCase):
             plan = json.loads(res.stdout)
             self.assertEqual(plan['release_version'], '0.3.0-test')
             self.assertEqual(plan['files'][0]['path'], str(home / '.local/bin/recalldock'))
+
+    def test_bug04_hosts_use_stable_wrapper_launcher_across_upgrades(self):
+        with tempfile.TemporaryDirectory(prefix='recalldock-bug04-wrapper-') as tmp:
+            base = Path(tmp)
+            rel_v1 = self.release(base / 'v1')
+            rel_v2 = self.release(base / 'v2')
+            for rel, ver in ((rel_v1, '0.4.0-test'), (rel_v2, '0.4.1-test')):
+                binary = rel / 'runtime/recalldock'
+                binary.write_text(f'#!/bin/sh\nprintf "%s\\n" "{ver}"\n')
+                binary.chmod(0o755)
+                files = {str(p.relative_to(rel)): hashlib.sha256(p.read_bytes()).hexdigest() for p in rel.rglob('*') if p.is_file() and p.name != 'release.json'}
+                (rel / 'release.json').write_text(json.dumps(dict(format=1, version=ver, files=files)))
+
+            home = base / 'home'
+            home.mkdir()
+            launcher = home / '.local/bin/recalldock'
+            launcher_cmd = str(launcher)
+
+            # Seed legacy version-pinned configs across Codex, Claude Code, and DSH.
+            codex_cfg = home / '.codex/config.toml'
+            codex_cfg.parent.mkdir(parents=True)
+            codex_cfg.write_text('[mcp_servers.recalldock_gateway]\ncommand = "/legacy/releases/0.3.30/runtime/recalldock"\nargs = ["gateway", "serve", "--host", "codex"]\n')
+            claude_cfg = home / '.recalldock/claude-gateway.json'
+            claude_cfg.parent.mkdir(parents=True)
+            claude_cfg.write_text(json.dumps({'mcpServers': {'recalldock_gateway': {'command': '/legacy/releases/0.3.30/runtime/recalldock', 'args': ['gateway', 'serve', '--host', 'claude-code']}}}))
+            dsh_cfg = home / '.dsh/cordis.patch.yml'
+            dsh_cfg.parent.mkdir(parents=True)
+            dsh_cfg.write_text('# BEGIN RECALLDOCK GATEWAY\n- insert:\n  - id: mcp-recalldock-gateway\n    name: "@deepseek-ai/dsh-mcp-client"\n    config:\n      serverName: recalldock_gateway\n      transport: stdio\n      command: "/legacy/releases/0.3.30/runtime/recalldock"\n      args: [gateway, serve, --host, dsh]\n      failOnStartupError: true\n# END RECALLDOCK GATEWAY\n')
+
+            def apply_install(rel, hosts, backup_name):
+                cmd = [sys.executable, '-I', str(SCRIPT), '--release', str(rel), '--home', str(home)]
+                for h in hosts:
+                    cmd += ['--host', h]
+                preview = subprocess.run(cmd, capture_output=True, text=True, check=True)
+                plan = json.loads(preview.stdout)
+                subprocess.run(cmd + ['--apply', '--expected-sha256', plan['plan_sha256'], '--backup', str(base / backup_name)], capture_output=True, text=True, check=True)
+                return plan
+
+            # Install v1 with all three hosts: all host configs must migrate to stable launcher wrapper path.
+            apply_install(rel_v1, ['codex', 'claude-code', 'dsh'], 'backup-v1')
+            codex_cmd = tomllib.loads(codex_cfg.read_text())['mcp_servers']['recalldock_gateway']['command']
+            claude_cmd = json.loads(claude_cfg.read_text())['mcpServers']['recalldock_gateway']['command']
+            dsh_text = dsh_cfg.read_text()
+            self.assertEqual(codex_cmd, launcher_cmd)
+            self.assertEqual(claude_cmd, launcher_cmd)
+            self.assertIn(f'command: {json.dumps(launcher_cmd)}', dsh_text)
+            self.assertNotIn(str(rel_v1 / 'runtime/recalldock'), codex_cfg.read_text())
+            self.assertNotIn(str(rel_v1 / 'runtime/recalldock'), claude_cfg.read_text())
+            self.assertNotIn(str(rel_v1 / 'runtime/recalldock'), dsh_text)
+            self.assertEqual(subprocess.run([codex_cmd], capture_output=True, text=True, check=True).stdout.strip(), '0.4.0-test')
+
+            # Upgrading to v2 should only need to update the launcher wrapper, switching all hosts atomically.
+            plan_v2 = i.prepare(rel_v2, home, ['codex', 'claude-code', 'dsh'])
+            self.assertEqual([e['path'] for e in plan_v2['files']], [launcher_cmd])
+            apply_install(rel_v2, [], 'backup-v2')
+            self.assertEqual(subprocess.run([codex_cmd], capture_output=True, text=True, check=True).stdout.strip(), '0.4.1-test')
+            self.assertEqual(subprocess.run([claude_cmd], capture_output=True, text=True, check=True).stdout.strip(), '0.4.1-test')
+
+            # Rollback of v2 switches all hosts back to v1 atomically.
+            subprocess.run([sys.executable, '-I', str(SCRIPT), '--rollback', '--backup', str(base / 'backup-v2')], capture_output=True, text=True, check=True)
+            self.assertEqual(subprocess.run([codex_cmd], capture_output=True, text=True, check=True).stdout.strip(), '0.4.0-test')
 
 
 if __name__ == '__main__':

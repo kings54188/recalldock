@@ -1,6 +1,6 @@
 package dashboard
 
-//go:generate templ generate
+//go:generate go run github.com/a-h/templ/cmd/templ@v0.3.1001 generate
 
 type TemplRuntimePolicy struct {
 	Mode                     string

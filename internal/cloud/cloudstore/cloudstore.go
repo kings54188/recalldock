@@ -11,12 +11,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"recalldock.local/recalldock/internal/cloud"
 	"recalldock.local/recalldock/internal/cloud/chunkcodec"
 	"recalldock.local/recalldock/internal/store"
 	engramsync "recalldock.local/recalldock/internal/sync"
-	"github.com/jackc/pgx/v5/pgconn"
-	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 type CloudStore struct {

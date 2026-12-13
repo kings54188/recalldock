@@ -1125,19 +1125,15 @@ func New(cfg Config) (*Store, error) {
 	cfg.DataDir = canonicalDataDir(cfg.DataDir)
 
 	dbPath := filepath.Join(cfg.DataDir, "recalldock.db")
-	dsn := dbPath
+	// _txlock=immediate matches internal/opsstore so both databases open
+	// transactions the same way: a DEFERRED transaction that reads before it
+	// writes must upgrade to a write lock, and SQLite does not retry that
+	// upgrade when another writer is active, so busy_timeout never covers it.
+	mode := "rwc"
 	if cfg.RequireExisting {
-		// _txlock=immediate matches internal/opsstore so both databases open
-		// transactions the same way: a DEFERRED transaction that reads before it
-		// writes must upgrade to a write lock, and SQLite does not retry that
-		// upgrade when another writer is active, so busy_timeout never covers it.
-		//
-		// Scope note: the plain-path branch above is deliberately left as it was.
-		// It already resolves to mode=rwc by SQLite's default, and rewriting it
-		// as an explicit URI would be an unrelated change to how the database
-		// file gets created.
-		dsn = sqliteFileURI(dbPath, "mode=rw&_txlock=immediate")
+		mode = "rw"
 	}
+	dsn := sqliteFileURI(dbPath, "mode="+mode+"&_txlock=immediate")
 	db, err := openDB("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("recalldock: open database: %w", err)
@@ -4677,11 +4673,17 @@ func (s *Store) search(query string, opts SearchOptions) ([]SearchResult, error)
 	}
 
 	// Build FTS5 query: "all" (default) uses AND semantics; "any" uses OR for broader recall.
+	// Explicit uppercase `OR` between non-empty clauses also executes disjunction
+	// over per-clause AND expressions so queries like `PostgreSQL OR RS256` do not
+	// silently degrade into AND.
 	var ftsQuery string
+	_, hasExplicitOR := splitExplicitORClauses(query)
 	if opts.RawFTS {
 		ftsQuery = query
 	} else if opts.MatchMode == "any" {
 		ftsQuery = sanitizeFTSCandidates(query)
+	} else if hasExplicitOR {
+		ftsQuery = sanitizeFTSWithExplicitOR(query)
 	} else {
 		ftsQuery = sanitizeFTS(query)
 	}
@@ -4770,7 +4772,7 @@ func (s *Store) search(query string, opts SearchOptions) ([]SearchResult, error)
 		return nil, err
 	}
 
-	if !opts.RawFTS && opts.MatchMode != "any" && len(results) < limit && !hasFTSSyntax(query) {
+	if !opts.RawFTS && opts.MatchMode != "any" && !hasExplicitOR && len(results) < limit && !hasFTSSyntax(query) {
 		fallback, err := s.searchSubstringFallback(query, opts, limit-len(results), seen)
 		if err != nil {
 			return nil, fmt.Errorf("search substring fallback: %w", err)
@@ -9218,6 +9220,56 @@ func sanitizeFTS(query string) string {
 	return literalFTSQuery(query, " ")
 }
 
+// splitExplicitORClauses splits a non-raw query on standalone uppercase `OR`
+// tokens separating non-empty clauses (e.g. `PostgreSQL OR RS256` or
+// `连接池 OR 令牌`). Lowercase `or` stays an ordinary English stop word, and
+// dangling/adjacent `OR` tokens fall back to ordinary literal search.
+func splitExplicitORClauses(query string) ([]string, bool) {
+	fields := strings.Fields(query)
+	if len(fields) < 3 {
+		return nil, false
+	}
+	var clauses []string
+	var cur []string
+	sawOR := false
+	for _, f := range fields {
+		if f == "OR" {
+			if len(cur) == 0 {
+				return nil, false
+			}
+			clauses = append(clauses, strings.Join(cur, " "))
+			cur = nil
+			sawOR = true
+			continue
+		}
+		cur = append(cur, f)
+	}
+	if !sawOR || len(cur) == 0 {
+		return nil, false
+	}
+	clauses = append(clauses, strings.Join(cur, " "))
+	return clauses, true
+}
+
+func sanitizeFTSWithExplicitOR(query string) string {
+	clauses, ok := splitExplicitORClauses(query)
+	if !ok {
+		return sanitizeFTS(query)
+	}
+	parts := make([]string, 0, len(clauses))
+	for _, clause := range clauses {
+		q := sanitizeFTS(clause)
+		if q == "" {
+			continue
+		}
+		parts = append(parts, "("+q+")")
+	}
+	if len(parts) == 0 {
+		return sanitizeFTS(query)
+	}
+	return strings.Join(parts, " OR ")
+}
+
 func literalFTSQuery(query, separator string) string {
 	words := strings.Fields(query)
 	kept := make([]string, 0, len(words))
@@ -9259,21 +9311,26 @@ func literalFTSQuery(query, separator string) string {
 	return strings.Join(kept, separator)
 }
 
-// hasFTSSyntax reports constructs that are operators rather than ordinary
+// ftsColumnFilterRegex matches explicit SQLite FTS5 column filter syntax such
+// as `title:foo` or `{title content}:foo` without matching natural-language
+// punctuation like `连接池: pgxpool` or `baz:1`.
+var ftsColumnFilterRegex = regexp.MustCompile(`(?:\{[^}]+\}|\b(?:title|content|tool_name|type|project|topic_key)):[^\s]`)
+
+// hasFTSSyntax reports constructs that are FTS5 operators rather than ordinary
 // user text. The default path treats them as literal terms; callers must opt
 // into raw_fts to execute them.
 func hasFTSSyntax(query string) bool {
-	lower := strings.ToLower(query)
-	if strings.ContainsAny(query, `*(){}[]^:`) {
+	if strings.ContainsAny(query, `*^`) {
 		return true
 	}
-	for _, operator := range []string{"near", "and", "or", "not"} {
-		for _, token := range strings.FieldsFunc(lower, func(r rune) bool {
-			return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-		}) {
-			if token == operator {
-				return true
-			}
+	if ftsColumnFilterRegex.MatchString(query) {
+		return true
+	}
+	for _, token := range strings.FieldsFunc(query, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}) {
+		if token == "NEAR" || token == "NOT" {
+			return true
 		}
 	}
 	return false

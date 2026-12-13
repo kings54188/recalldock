@@ -48,11 +48,18 @@ For clean development candidates, use the same verifier with `--development`, th
 The local source checkout is authoritative. Commit and test fixes there first, then export the public allowlist into a fresh directory, audit it, and synchronize the existing Private preview. Do not export private development Git history, local instructions, workbooks, credentials, or databases.
 
 ```sh
+# Private authoritative checkout: exercise export and leak checks without writing a candidate.
+python3 -I -B tools/export-public.py --dry-run
+
+# Fresh public snapshot: create and audit it before synchronization.
 python3 -I -B tools/export-public.py --output /tmp/recalldock-public-snapshot
 python3 -I -B tools/export-public.py --check --target /tmp/recalldock-public-snapshot
+
+# Clean public checkout: verify every exported byte and mode against the allowlist.
+python3 -I -B tools/export-public.py --check --target .
 ```
 
-`--check --target .` is appropriate in the clean exported public checkout, not in the private authoritative checkout containing intentionally excluded files. Compare every exported file's bytes and executable mode with the authoritative allowlist before synchronization.
+`--check --target .` is appropriate only in the clean exported public checkout, not in the private authoritative checkout containing intentionally excluded files. Compare every exported file's bytes and executable mode with the authoritative allowlist before synchronization.
 
 The local development commit and the public snapshot commit have different Git identities because private history and files are excluded. Record both commits and their verified export mapping. Release manifests from GitHub Actions refer to the tagged **public source commit**; do not claim it is the private development commit.
 

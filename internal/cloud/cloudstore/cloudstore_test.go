@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"recalldock.local/recalldock/internal/cloud"
 	"recalldock.local/recalldock/internal/cloud/chunkcodec"
 	"recalldock.local/recalldock/internal/store"
 	engramsync "recalldock.local/recalldock/internal/sync"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestNewRequiresDSN(t *testing.T) {

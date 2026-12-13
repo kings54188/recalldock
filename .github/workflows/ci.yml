@@ -43,7 +43,12 @@ jobs:
           python3 -I -B tools/test_release.py
 
       - name: Verify public export manifest & leak checks
-        run: python3 -I -B tools/export-public.py --check --target .
+        run: |
+          if [ -f tools/ai-flow.py ]; then
+            python3 -I -B tools/export-public.py --dry-run
+          else
+            python3 -I -B tools/export-public.py --check --target .
+          fi
 
   windows-tests:
     name: Windows x64 Tests & Package Verification

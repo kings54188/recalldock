@@ -355,7 +355,7 @@ recalldock projects bind prj-... --directory /abs/path
 - `review_after` 到期只是复核提示，不会把记忆从 context 排除；真正失效用 `stale_at`。
 - `mode=full` 是 legacy 格式：会话行现在保留 `session_id/project/directory`，但不接受 `token_budget`；新代码优先用 `index` / `l0` / `l1`。
 - 中文标题的 `topic_key` 保留 Han 字符（最多 24 个），例如 `topic/测试主题键建议`，不再全部落到 `topic/general`。
-- FTS 语法默认按字面文本处理；内部引号在 all/any/候选扫描中统一转义。需要 `NEAR/OR/*/()` 时显式 `--raw-fts`（MCP `raw_fts: true`）；raw 语法/未知列错误报 `invalid_query`，真实检索故障报 `search_failed`，驱动细节只留服务端日志。`mem_search.limit` 为正整数，超出20返回 `limit_clamped`；非法数值报 `invalid_arguments`。
+- FTS 语法默认按字面文本处理；内部引号在 all/any/候选扫描中统一转义，普通标点（如 `()`、`:`）与小写 `and`/`or` 不会跳过中文分词或子串回退。默认模式下，非空子句之间的独立大写 `OR`（如 `PostgreSQL OR RS256`、`连接池 OR 令牌`）按子句析取执行（子句内仍保持 AND）；需要原生 `NEAR`/`NOT`/`*`/`^` 或列过滤（如 `title:foo`）时显式 `--raw-fts`（MCP `raw_fts: true`）；raw 语法/未知列错误报 `invalid_query`，真实检索故障报 `search_failed`，驱动细节只留服务端日志。`mem_search.limit` 为正整数，超出20返回 `limit_clamped`；非法数值报 `invalid_arguments`。
 - `review list [--project PROJECT | --all] [--status active|stale] [--limit 1..20] [--json]` 严格拒绝未知/重复选项和缺值。`review list/dependencies/resource-dependencies` 默认当前绑定/配置项目，未绑定返回空范围，全库读取必须显式 `--all`；`review process --all` 才执行全库失效队列处理。`review mark/link` 等写操作要求当前目录匹配目标项目。`stale` 指 `stale_at` 非空，`active` 指未失效但已到复核时间的记忆，状态过滤先于 limit。模型 `mem_review(action=list)` 使用所选项目，不默认查全库；`mem_stats` 需要选择额外目录工具并同样遵循默认项目。
 - `conflicts list --json` 与 `projects list --json` 返回真正 JSON。`conflicts scan --json` 报 `inspected`（成功检查数）、`failed`、`relation_errors`、`capped`；任何数据库失败显式非零退出，应用可能已部分写入，先检查报告再重试。归档记录不参与扫描；`--dry-run/--apply` 互斥，预览和应用共享 `--max-insert` 上限。`projects registry` 统计注册身份，`projects list` 统计有会话/观测/提示的项目，`stats` 的 Projects 仅统计所选范围内非删除观测（含归档），三者明确口径而非强行统一数字。
 
@@ -624,10 +624,10 @@ recalldock gateway serve --host claude-code --host-session REAL_REGISTERED_ID
 
 | 宿主 | 配置文件 | 期望内容 |
 | --- | --- | --- |
-| 共享 CLI | `~/.local/bin/recalldock` | 指向 `releases/0.3.26/runtime/recalldock` |
-| Codex | `~/.codex/config.toml` → `[mcp_servers."recalldock_gateway"]` | `command=…/0.3.26/runtime/recalldock`，`args=["gateway","serve","--host","codex"]` |
-| Claude Code | 原生 `~/.local/bin/claude` symlink + RecallDock 插件 | 普通 `claude` 由原生配置/插件加载；`recalldock-claude` 显式加载 `~/.recalldock/claude-gateway.json` 并保留严格 MCP 模式 |
-| DSH | `~/.dsh/cordis.patch.yml` 的 `# BEGIN/END RECALLDOCK GATEWAY` 管理块 | 同一个 gateway 命令（`--host dsh`） |
+| 共享 CLI | `~/.local/bin/recalldock` | 指向当前版本的 `releases/<ver>/runtime/recalldock` |
+| Codex | `~/.codex/config.toml` → `[mcp_servers."recalldock_gateway"]` | `command="~/.local/bin/recalldock"`（绝对路径），`args=["gateway","serve","--host","codex"]` |
+| Claude Code | 原生 `~/.local/bin/claude` symlink + RecallDock 插件 | 普通 `claude` 由原生配置/插件加载；`recalldock-claude` 显式加载 `~/.recalldock/claude-gateway.json`（同样指向 `~/.local/bin/recalldock`）并保留严格 MCP 模式 |
+| DSH | `~/.dsh/cordis.patch.yml` 的 `# BEGIN/END RECALLDOCK GATEWAY` 管理块 | 同一个稳定入口 `~/.local/bin/recalldock`（`--host dsh`） |
 
 ### 9.4 复用宿主，不重复开发宿主
 
@@ -764,9 +764,9 @@ REL=~/.local/share/recalldock/releases/$V
 ### 10.3 发布校验
 
 ```sh
-grep -o 'releases/[0-9.]*' ~/.recalldock/claude-gateway.json
+grep -o 'releases/[0-9.]*' ~/.local/bin/recalldock
 grep -A1 'recalldock_gateway' ~/.codex/config.toml
-grep -o 'releases/[0-9.]*' ~/.dsh/cordis.patch.yml
+grep 'recalldock' ~/.recalldock/claude-gateway.json ~/.dsh/cordis.patch.yml
 recalldock --version
 recalldock doctor --json | jq '.status'
 ```

@@ -219,9 +219,10 @@ def prepare(release, home, hosts, data_dir=None):
                 add(path,'text',expected_state=before,text=cleaned.decode())
 
     launcher = home / '.local/bin/recalldock'
+    launcher_cmd = str(launcher)
     add(launcher, 'text', text='#!/bin/sh\nexec ' + shlex.quote(binary) + ' "$@"\n', mode=0o755)
     for host in hosts:
-        server = dict(command=binary, args=['gateway', 'serve', '--host', host])
+        server = dict(command=launcher_cmd, args=['gateway', 'serve', '--host', host])
         if host == 'codex':
             path = home / '.codex/config.toml'
             before, body = m.state(path)
@@ -234,7 +235,7 @@ def prepare(release, home, hosts, data_dir=None):
             existing = servers.get('recalldock_gateway')
             if 'recalldock_gateway' in servers and not isinstance(existing, dict):
                 raise ValueError('existing Codex gateway must be an object')
-            changes = [dict(keys=['mcp_servers', 'recalldock_gateway', 'command'], value=binary)] if existing is not None else [dict(keys=['mcp_servers', 'recalldock_gateway', key], value=value) for key, value in server.items()] + [dict(keys=['mcp_servers', 'recalldock_gateway', 'enabled'], value=True)]
+            changes = [dict(keys=['mcp_servers', 'recalldock_gateway', 'command'], value=launcher_cmd)] if existing is not None else [dict(keys=['mcp_servers', 'recalldock_gateway', key], value=value) for key, value in server.items()] + [dict(keys=['mcp_servers', 'recalldock_gateway', 'enabled'], value=True)]
             if existing is None or (existing.get('enabled', True) and not any(key in existing for key in ('default_tools_approval_mode', 'tools', 'enabled_tools', 'disabled_tools'))):
                 for tool in ('tools_find', 'tools_describe', 'tools_call', 'tools_release', 'work_find', 'work_read', 'work_checkpoint'):
                     changes.append(dict(keys=['mcp_servers', 'recalldock_gateway', 'tools', tool, 'approval_mode'], value='approve'))
@@ -255,7 +256,7 @@ def prepare(release, home, hosts, data_dir=None):
             existing = servers.get('recalldock_gateway')
             if 'recalldock_gateway' in servers and not isinstance(existing, dict):
                 raise ValueError('existing Claude gateway must be an object')
-            changes = [dict(keys=['mcpServers', 'recalldock_gateway', 'command'], value=binary)] if existing is not None else [dict(keys=['mcpServers', 'recalldock_gateway'], value=server)]
+            changes = [dict(keys=['mcpServers', 'recalldock_gateway', 'command'], value=launcher_cmd)] if existing is not None else [dict(keys=['mcpServers', 'recalldock_gateway'], value=server)]
             add(path, 'json', expected_state=before, changes=changes)
             wrapper = '#!/bin/sh\nexec claude --mcp-config ' + shlex.quote(str(home / '.recalldock/claude-gateway.json')) + ' --strict-mcp-config "$@"\n'
             add(home / '.local/bin/recalldock-claude', 'text', text=wrapper, mode=0o755)
@@ -268,7 +269,7 @@ def prepare(release, home, hosts, data_dir=None):
             begin, end = '# BEGIN RECALLDOCK GATEWAY\n', '# END RECALLDOCK GATEWAY\n'
             if text.count(begin) != text.count(end) or text.count(begin) > 1:
                 raise ValueError('malformed managed DSH block')
-            block = begin + '- insert:\n  - id: mcp-recalldock-gateway\n    name: "@deepseek-ai/dsh-mcp-client"\n    config:\n      serverName: recalldock_gateway\n      transport: stdio\n      command: ' + json.dumps(binary) + '\n      args: [gateway, serve, --host, dsh]\n      failOnStartupError: true\n' + end
+            block = begin + '- insert:\n  - id: mcp-recalldock-gateway\n    name: "@deepseek-ai/dsh-mcp-client"\n    config:\n      serverName: recalldock_gateway\n      transport: stdio\n      command: ' + json.dumps(launcher_cmd) + '\n      args: [gateway, serve, --host, dsh]\n      failOnStartupError: true\n' + end
             if begin in text:
                 start, stop = text.index(begin), text.index(end) + len(end)
                 if stop <= start:
@@ -280,7 +281,7 @@ def prepare(release, home, hosts, data_dir=None):
                 command_line = re.compile(r'(?m)^([ \t]+command:)[^\n]*$')
                 if len(command_line.findall(current_block)) != 1:
                     raise ValueError('managed DSH block requires exactly one runtime command')
-                updated_block = command_line.sub(lambda match: match.group(1) + ' ' + json.dumps(binary), current_block)
+                updated_block = command_line.sub(lambda match: match.group(1) + ' ' + json.dumps(launcher_cmd), current_block)
                 text = text[:start] + updated_block + text[stop:]
             else:
                 if re.search(r'\bid:\s*[\'\"]?mcp-recalldock-gateway\b', text):

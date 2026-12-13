@@ -252,6 +252,7 @@ func runGateway(args []string) (err error) {
 	pool := gateway.NewPool(registry, ops)
 	defer pool.Close()
 	pool.Host, pool.HostSessionID = host, hostSession
+	pool.ServerVersion = version
 	if trust != "" {
 		pool.Trust = trust
 	}
@@ -260,6 +261,9 @@ func runGateway(args []string) (err error) {
 		stale, err := pool.StaleGrants()
 		if err != nil {
 			return err
+		}
+		if stale == nil {
+			stale = []gateway.StaleGrant{}
 		}
 		return json.NewEncoder(os.Stdout).Encode(map[string]any{"stale_grants": stale, "count": len(stale)})
 	case "serve":
@@ -357,7 +361,7 @@ func readGatewayJSON(path string, value any) error {
 	dec := json.NewDecoder(f)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(value); err != nil {
-		return fmt.Errorf("invalid JSON input")
+		return fmt.Errorf("invalid JSON input: %w", err)
 	}
 	return nil
 }

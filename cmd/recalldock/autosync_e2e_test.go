@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
+	_ "modernc.org/sqlite"
 	"recalldock.local/recalldock/internal/cloud/autosync"
 	"recalldock.local/recalldock/internal/cloud/remote"
 	"recalldock.local/recalldock/internal/store"
-	_ "modernc.org/sqlite"
 )
 
 // ─── E2E Round-trip test (REQ-212) ───────────────────────────────────────────

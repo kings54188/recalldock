@@ -198,6 +198,9 @@ func runWork(args []string) error {
 		}
 		return err
 	}
+	if opsstore.IsMissing(err) && (sub == "doctor" || sub == "backup") {
+		return errors.New("operations database is not initialized (no work tasks or checkpoints recorded yet)")
+	}
 	if err != nil {
 		return err
 	}

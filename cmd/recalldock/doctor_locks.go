@@ -7,9 +7,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 
 	"recalldock.local/recalldock/internal/filelock"
 	"recalldock.local/recalldock/internal/obsidian"
+	"recalldock.local/recalldock/internal/project"
 )
 
 const doctorLocksUsage = "doctor locks [--registry ABS_PATH] [--root ABS_PATH] [--vault ABS_PATH]"
@@ -23,8 +26,9 @@ func runDoctorLocks(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	explicitRoot := options.Values["--root"] != ""
 	root, vault := options.Values["--root"], options.Values["--vault"]
-	if root == "" {
+	if !explicitRoot {
 		root, err = os.Getwd()
 		if err != nil {
 			return err
@@ -37,7 +41,7 @@ func runDoctorLocks(args []string, out io.Writer) error {
 		return fmt.Errorf("--vault must be an absolute path, got %q", vault)
 	}
 
-	projectPaths, scanErr := doctorProjectLockPaths(root)
+	projectPaths, scanErr := doctorProjectLockPaths(root, !explicitRoot)
 	paths := append([]string{registry + ".lock"}, projectPaths...)
 	if vault != "" {
 		path, err := doctorVaultLockPath(vault)
@@ -83,7 +87,7 @@ func runDoctorLocks(args []string, out io.Writer) error {
 	return nil
 }
 
-func doctorProjectLockPaths(root string) ([]string, error) {
+func doctorProjectLockPaths(root string, walkUp bool) ([]string, error) {
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, err
@@ -91,8 +95,8 @@ func doctorProjectLockPaths(root string) ([]string, error) {
 	if err := requireLockDoctorDirectory(root); err != nil {
 		return nil, err
 	}
-	metadata := filepath.Join(root, ".recalldock")
-	if exists, err := doctorLockMetadataDir(metadata); !exists {
+	metadata, exists, err := resolveDoctorProjectMetadataDir(root, walkUp)
+	if !exists {
 		return nil, err
 	}
 	paths := []string{filepath.Join(metadata, ".binding.lock")}
@@ -110,6 +114,71 @@ func doctorProjectLockPaths(root string) ([]string, error) {
 		}
 	}
 	return paths, nil
+}
+
+// resolveDoctorProjectMetadataDir locates the project's `.recalldock` metadata
+// directory. Explicit `--root` checks only that directory; omitted `--root`
+// walks upward from cwd to the nearest enclosing `.recalldock` directory while
+// stopping before `$HOME`, filesystem root, or an enclosing git repo boundary.
+func resolveDoctorProjectMetadataDir(start string, walkUp bool) (string, bool, error) {
+	if !walkUp {
+		metadata := filepath.Join(start, ".recalldock")
+		exists, err := doctorLockMetadataDir(metadata)
+		return metadata, exists, err
+	}
+	stop := project.EnclosingRepositoryRoot(start)
+	home := doctorLockHomeDir()
+	current := filepath.Clean(start)
+	for depth := 0; depth < 64; depth++ {
+		if (home != "" && sameLockDoctorPath(current, home)) || filepath.Dir(current) == current {
+			return "", false, nil
+		}
+		metadata := filepath.Join(current, ".recalldock")
+		exists, err := doctorLockMetadataDir(metadata)
+		if exists || err != nil {
+			return metadata, exists, err
+		}
+		if stop == "" {
+			if _, err := os.Lstat(filepath.Join(current, ".git")); err == nil {
+				return "", false, nil
+			}
+		}
+		if stop != "" && sameLockDoctorPath(current, stop) {
+			if linked, mainRoot := project.IsLinkedWorktree(current); linked && mainRoot != "" {
+				mainMeta := filepath.Join(mainRoot, ".recalldock")
+				mainExists, mainErr := doctorLockMetadataDir(mainMeta)
+				if mainExists || mainErr != nil {
+					return mainMeta, mainExists, mainErr
+				}
+			}
+			return "", false, nil
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return "", false, nil
+		}
+		current = parent
+	}
+	return "", false, nil
+}
+
+func doctorLockHomeDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(home)
+}
+
+func sameLockDoctorPath(a, b string) bool {
+	ca, cb := filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(ca, cb)
+	}
+	return ca == cb
 }
 
 func doctorVaultLockPath(vault string) (string, error) {

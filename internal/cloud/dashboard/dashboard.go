@@ -1,6 +1,6 @@
 package dashboard
 
-//go:generate go tool templ generate
+//go:generate go run github.com/a-h/templ/cmd/templ@v0.3.1001 generate
 
 import (
 	"context"
@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/a-h/templ"
 	"recalldock.local/recalldock/internal/cloud/cloudstore"
 	"recalldock.local/recalldock/internal/cloud/constants"
-	"github.com/a-h/templ"
 )
 
 type SyncStatus struct {

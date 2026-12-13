@@ -25,7 +25,11 @@ func NewServer(p *Pool) *server.MCPServer {
 	if instructions := buildGatewayInstructions(p); instructions != "" {
 		serverOpts = append(serverOpts, server.WithInstructions(instructions))
 	}
-	s := server.NewMCPServer("recalldock-gateway", "1", serverOpts...)
+	serverVersion := strings.TrimSpace(p.ServerVersion)
+	if serverVersion == "" {
+		serverVersion = "1"
+	}
+	s := server.NewMCPServer("recalldock-gateway", serverVersion, serverOpts...)
 	session := "gateway-" + randomToken()
 	ops := p.Ops.WithWriter(opsstore.Writer{Host: p.Host, HostSessionID: p.HostSessionID, GatewaySessionID: session})
 	dataDir := p.Ops.DataDirectory()

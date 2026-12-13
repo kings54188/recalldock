@@ -23,7 +23,7 @@ func newSearchTool() mcp.Tool {
 		mcp.WithString("project", mcp.Description("Select one exact project; all_projects=true ignores this argument.")),
 		mcp.WithBoolean("all_projects", mcp.Description("Explicitly search every project instead of the selected project.")),
 		mcp.WithString("scope", mcp.Description("Filter by project, personal or historical global scope; invalid values are errors and do not broaden project selection.")),
-		mcp.WithString("match_mode", mcp.Enum("", "all", "any"), mcp.Description("all (default): AND over meaningful terms, including hierarchy results. any: OR over complete whitespace-delimited groups; Chinese/ASCII parts within a mixed group remain AND. Raw FTS syntax controls its own boolean expression.")),
+		mcp.WithString("match_mode", mcp.Enum("", "all", "any"), mcp.Description("all (default): AND over meaningful terms (including hierarchy results); standalone uppercase OR separates AND clauses. any: OR over complete whitespace-delimited groups; Chinese/ASCII parts within a mixed group remain AND. Raw FTS syntax controls its own boolean expression.")),
 		mcp.WithBoolean("raw_fts", mcp.Description("Allow raw FTS5 syntax. Raw expressions use the flat path; a requested hierarchy fallback is reported.")),
 		mcp.WithString("profile", mcp.Enum("", "all", "semantic", "operational"), mcp.Description("all (default), semantic, or operational.")),
 		mcp.WithString("strategy", mcp.Enum("", "flat", "hierarchical", "auto"), mcp.Description("flat, hierarchical (default), or auto. all never admits hierarchy-only results missing a query term; use any for lexical-gap recall.")),

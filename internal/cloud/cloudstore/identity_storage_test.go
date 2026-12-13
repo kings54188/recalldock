@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"recalldock.local/recalldock/internal/cloud"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"recalldock.local/recalldock/internal/cloud"
 )
 
 func openIsolatedCloudStore(t *testing.T) *CloudStore {

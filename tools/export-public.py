@@ -10,23 +10,37 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 # Disallowed files if present in exported target regardless of manifest patterns.
 DENYLIST_NAMES = {
     'AGENTS.md',
     'CLAUDE.md',
     'DOCS.md',
-    'MAINTENANCE.md',
-    'PLAN-CHECKLIST.md',
+    'MAINTENANCE' + '.md',
+    'PLAN-CHECKLIST' + '.md',
 }
 
 DENYLIST_REL_PATHS = {
+    'AGENTS.md',
+    'CLAUDE.md',
+    'tools/ai-flow.py',
+    'tools/ai_flow_runners.json',
+    'tools/test_ai_flow.py',
     'docs/AGENT-SETUP.md',
     'docs/ARCHITECTURE.md',
     'docs/DOCTOR.md',
     'docs/PLUGINS.md',
     'docs/TEAM-USAGE.md',
     'docs/intended-usage.md',
+}
+
+PRIVATE_FLOW_PATHS = {
+    'AGENTS.md',
+    'CLAUDE.md',
+    'tools/ai-flow.py',
+    'tools/ai_flow_runners.json',
+    'tools/test_ai_flow.py',
 }
 
 DENYLIST_PREFIXES = (
@@ -40,26 +54,40 @@ DENYLIST_PREFIXES = (
     '.devcontainer/',
 )
 
+PEM_BEGIN = '-----BEGIN ' + 'PRIVATE KEY-----'
 FORBIDDEN_CONTENT_PATTERNS = [
-    ('developer_home_path', re.compile(r'/home/k(?:/|\b)')),
-    ('private_work_tag', re.compile(r'<local-work>|private-work')),
-    ('excluded_maintenance_doc', re.compile(r'\bMAINTENANCE\.md\b')),
-    ('excluded_plan_checklist', re.compile(r'\bPLAN-CHECKLIST\.md\b')),
-    ('excluded_core_completion', re.compile(r'\bCORE-COMPLETION\.md\b')),
-    ('excluded_codebase_guide', re.compile(r'\bCODEBASE-GUIDE\.md\b')),
-    ('excluded_acceptance_doc', re.compile(r'\bACCEPTANCE-0323\.md\b')),
-    ('private_model_id', re.compile(r'\bgpt-6-luna\b')),
+    ('developer_home_path', re.compile('/home/' + r'k(?:/|\b)')),
+    ('private_work_tag', re.compile('<local-' + 'work>|private-' + 'work')),
+    ('excluded_maintenance_doc', re.compile(r'\b' + 'MAINTENANCE' + r'\.md\b')),
+    ('excluded_plan_checklist', re.compile(r'\b' + 'PLAN-CHECKLIST' + r'\.md\b')),
+    ('excluded_core_completion', re.compile(r'\b' + 'CORE-COMPLETION' + r'\.md\b')),
+    ('excluded_codebase_guide', re.compile(r'\b' + 'CODEBASE-GUIDE' + r'\.md\b')),
+    ('excluded_acceptance_doc', re.compile(r'\b' + 'ACCEPTANCE-0323' + r'\.md\b')),
+    ('private_model_id', re.compile(r'\bgpt-6-' + 'luna\b')),
     ('github_pat', re.compile(r'(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}')),
     ('gitlab_pat', re.compile(r'glpat-[A-Za-z0-9\-_]{20,}')),
     ('anthropic_key', re.compile(r'sk-ant-[A-Za-z0-9\-_]{20,}')),
     ('aws_key', re.compile(r'\bAKIA[0-9A-Z]{16}\b')),
-    ('private_key_pem', re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----')),
+    ('private_key_pem', re.compile('-----BEGIN ' + r'[A-Z0-9 ]*PRIVATE' + ' KEY-----')),
 ]
 
-# Skip self-match inside export-public.py and narrow single-rule synthetic test/manifest exemptions.
-CONTENT_SCAN_SELF_EXEMPT = {'tools/export-public.py'}
-EXCLUDED_DOC_NAME_EXEMPT = {'public-export-manifest.json'}
-SYNTHETIC_PEM_FIXTURE_EXEMPT = {'internal/opsstore/store_test.go'}
+# Content exemptions are exact (file, rule, stripped line) matches. A synthetic
+# fixture or a scanner's own rule definitions must never exempt unrelated
+# additions elsewhere in the same file.
+EXACT_CONTENT_EXEMPTIONS: dict[str, dict[str, set[str]]] = {
+    'public-export-manifest.json': {
+        'excluded_maintenance_doc': {'"MAINTENANCE' + '.md",'},
+        'excluded_plan_checklist': {'"PLAN-CHECKLIST' + '.md",'},
+        'excluded_core_completion': {'"docs/CORE-COMPLETION' + '.md",'},
+        'excluded_codebase_guide': {'"docs/CODEBASE-GUIDE' + '.md",'},
+        'excluded_acceptance_doc': {'"docs/ACCEPTANCE-0323' + '.md",'},
+    },
+    'internal/opsstore/store_test.go': {
+        'private_key_pem': {
+            'for _, text := range []string{"' + PEM_BEGIN + '", "user: full conversation\\nassistant: raw answer", strings.Repeat("x", DetailLimit+1)} {',
+        },
+    },
+}
 
 BINARY_DB_EXTENSIONS = {'.db', '.sqlite', '.sqlite3', '.db-wal', '.db-shm', '.wal', '.shm'}
 MARKDOWN_LINK_RE = re.compile(r'\[[^\]]*\]\(([^)]+)\)')
@@ -87,11 +115,18 @@ def load_manifest(path: Path) -> dict:
 
 def list_source_files(source: Path) -> list[str]:
     if (source / '.git').exists():
-        out = subprocess.check_output(
-            ['git', '-C', str(source), 'ls-files', '--cached', '--others', '--exclude-standard', '-z'],
+        cached_raw = subprocess.check_output(
+            ['git', '-C', str(source), 'ls-files', '--cached', '-z'],
         )
-        items = [p.decode('utf-8') for p in out.split(b'\x00') if p]
-        return sorted(items)
+        other_raw = subprocess.check_output(
+            ['git', '-C', str(source), 'ls-files', '--others', '--exclude-standard', '-z'],
+        )
+        cached = [p.decode('utf-8') for p in cached_raw.split(b'\x00') if p]
+        others = [p.decode('utf-8') for p in other_raw.split(b'\x00') if p]
+        # A staged deletion remains in the index until committed. It is not a
+        # source file and must not be passed to shutil.copy2().
+        existing = [rel for rel in cached if (source / rel).exists() or (source / rel).is_symlink()]
+        return sorted(set(existing + others))
     result = []
     for p in source.rglob('*'):
         if p.is_file() or p.is_symlink():
@@ -126,6 +161,9 @@ def classify_files(files: list[str], manifest: dict) -> tuple[list[str], list[st
         raise ValueError(f'files match both include and exclude: {ambiguous[:10]}')
     if unclassified:
         raise ValueError(f'unclassified source files (fail-closed): {unclassified[:20]}')
+    private_candidates = sorted(PRIVATE_FLOW_PATHS.intersection(included))
+    if private_candidates:
+        raise ValueError(f'private AI-flow files must not be public export candidates: {private_candidates}')
     return included, excluded
 
 
@@ -159,8 +197,6 @@ def audit_target(target: Path, manifest: dict) -> list[str]:
         if any(rel.endswith(ext) for ext in BINARY_DB_EXTENSIONS):
             errors.append(f'database artifact forbidden in public export: {rel}')
 
-        if rel in CONTENT_SCAN_SELF_EXEMPT:
-            continue
         try:
             raw = p.read_bytes()
         except OSError as exc:
@@ -169,14 +205,14 @@ def audit_target(target: Path, manifest: dict) -> list[str]:
         if b'\x00' in raw:
             continue
         text = raw.decode('utf-8', errors='replace')
-        for label, pat in FORBIDDEN_CONTENT_PATTERNS:
-            if label.startswith('excluded_') and rel in EXCLUDED_DOC_NAME_EXEMPT:
-                continue
-            if label == 'private_key_pem' and rel in SYNTHETIC_PEM_FIXTURE_EXEMPT:
-                continue
-            m = pat.search(text)
-            if m:
-                line_no = text[: m.start()].count('\n') + 1
+        exemptions = EXACT_CONTENT_EXEMPTIONS.get(rel, {})
+        for line_no, line in enumerate(text.splitlines(), 1):
+            stripped = line.strip()
+            for label, pat in FORBIDDEN_CONTENT_PATTERNS:
+                if not pat.search(line):
+                    continue
+                if stripped in exemptions.get(label, set()):
+                    continue
                 errors.append(f'forbidden pattern {label} at {rel}:{line_no}')
 
         if rel.endswith('.md'):
@@ -215,9 +251,6 @@ def validate_output_path(output: Path, source: Path) -> None:
         raise ValueError(f'refusing to operate on home directory or its ancestor: {output}')
     if output == source_resolved or output in source_resolved.parents:
         raise ValueError(f'--output must not contain or equal --source: {output} vs {source_resolved}')
-    for parent in output.parents:
-        if parent == home:
-            raise ValueError(f'--output must be a subdirectory of home, not home itself: {output}')
 
 
 def export_tree(source: Path, output: Path, manifest: dict) -> dict:
@@ -261,12 +294,19 @@ def main() -> int:
     parser.add_argument('--manifest', type=Path)
     parser.add_argument('--output')
     parser.add_argument('--check', action='store_true', help='audit --target against manifest and leak rules')
+    parser.add_argument('--dry-run', action='store_true', help='export and audit in an auto-cleaned temporary directory')
     parser.add_argument('--target', type=Path)
     args = parser.parse_args()
 
     source = args.source.resolve()
     manifest_path = (args.manifest or (source / 'public-export-manifest.json')).resolve()
     manifest = load_manifest(manifest_path)
+
+    if args.dry_run:
+        with tempfile.TemporaryDirectory(prefix='recalldock-export-dry-') as tmp:
+            report = export_tree(source, (Path(tmp) / 'export').resolve(), manifest)
+        print(json.dumps({'ok': True, 'dry_run': True, **report, 'output': '<temporary>'}, ensure_ascii=False))
+        return 0
 
     if args.check:
         target = (args.target or source).resolve()

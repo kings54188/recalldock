@@ -126,3 +126,99 @@ func TestDoctorLocksReportsUnverifiablePath(t *testing.T) {
 		t.Fatalf("unverifiable lock report: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
+
+// BUG-14: running `doctor locks` without `--root` from a subdirectory of a
+// bound project must walk upward to find the enclosing `.recalldock` lock files
+// (while still honoring explicit `--root` as exact and never crossing `$HOME`
+// or an enclosing git repository boundary).
+func TestBug14_DoctorLocksResolvesParentProjectRootFromSubdir(t *testing.T) {
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(tmp, "home")
+	proj := filepath.Join(home, "proj")
+	sub := filepath.Join(proj, "a", "b")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	registry := filepath.Join(tmp, "gateway.json")
+	bindingLock := filepath.Join(proj, ".recalldock", ".binding.lock")
+	checkpointLock := filepath.Join(proj, ".recalldock", "work", "lane-1", ".checkpoint.lock")
+	for _, path := range []string{bindingLock, checkpointLock} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Chdir(sub)
+
+	// Idle locks in parent project root must be discovered when `--root` is omitted.
+	stdout, stderr, code := runLockDoctorForTest(t, "--registry", registry)
+	if code != 0 || stderr != "" {
+		t.Fatalf("subdir idle report failed: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	for _, path := range []string{bindingLock, checkpointLock} {
+		if !strings.Contains(stdout, fmt.Sprintf("[idle] %q", path)) {
+			t.Fatalf("expected parent lock %q in stdout: %q", path, stdout)
+		}
+	}
+
+	// Held lock in parent project root must be reported as held with exit code 1.
+	lock, err := filelock.TryAcquire(bindingLock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	stdout, stderr, code = runLockDoctorForTest(t, "--registry", registry)
+	if code != 1 || !strings.Contains(stdout, fmt.Sprintf("[held] %q", bindingLock)) {
+		t.Fatalf("subdir held report: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if err := lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Explicit `--root` stays exact and does not silently wander upward.
+	stdout, stderr, code = runLockDoctorForTest(t, "--registry", registry, "--root", sub)
+	if code != 0 || stderr != "" || !strings.Contains(stdout, "No lock files found") {
+		t.Fatalf("explicit --root on subdir should stay exact: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+
+	// Never treat `$HOME/.recalldock` as a project binding root when walking up.
+	homeLock := filepath.Join(home, ".recalldock", ".binding.lock")
+	if err := os.MkdirAll(filepath.Dir(homeLock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(homeLock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unboundSub := filepath.Join(home, "unbound", "deep")
+	if err := os.MkdirAll(unboundSub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(unboundSub)
+	stdout, stderr, code = runLockDoctorForTest(t, "--registry", registry)
+	if code != 0 || stderr != "" || !strings.Contains(stdout, "No lock files found") {
+		t.Fatalf("walking up must stop before $HOME/.recalldock: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+
+	// Unbound nested git repo under a bound outer project must not cross its git boundary.
+	nestedRepo := filepath.Join(proj, "nested-repo")
+	nestedSub := filepath.Join(nestedRepo, "pkg")
+	if err := os.MkdirAll(nestedSub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(nestedRepo, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(nestedSub)
+	stdout, stderr, code = runLockDoctorForTest(t, "--registry", registry)
+	if code != 0 || stderr != "" || !strings.Contains(stdout, "No lock files found") {
+		t.Fatalf("walking up must stop at enclosing .git boundary: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}

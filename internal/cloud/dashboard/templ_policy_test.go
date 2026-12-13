@@ -109,7 +109,7 @@ func TestTemplGeneratedFilesAreCheckedIn(t *testing.T) {
 			}
 			if info.Size() < tt.minBytes {
 				t.Fatalf(
-					"%s size = %d bytes; expected >= %d bytes.\nPossible cause: the *.templ sources changed but the generated *_templ.go files were not committed. Run `make templ` (or `go tool templ generate ./internal/cloud/dashboard/...`) and commit the regenerated files.",
+					"%s size = %d bytes; expected >= %d bytes.\nPossible cause: the *.templ sources changed but the generated *_templ.go files were not committed. Run `make templ` (or `go run github.com/a-h/templ/cmd/templ@v0.3.1001 generate ./internal/cloud/dashboard/...`) and commit the regenerated files.",
 					tt.file, info.Size(), tt.minBytes,
 				)
 			}

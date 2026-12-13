@@ -214,6 +214,25 @@ func matchesQueryGroups(text string, groups [][]string, mode string) bool {
 	return mode != "any" && len(groups) > 0
 }
 
+func cjkSearchExpressionForQuery(query, matchMode string) string {
+	if matchMode != "any" {
+		if clauses, ok := splitExplicitORClauses(query); ok {
+			parts := make([]string, 0, len(clauses))
+			for _, clause := range clauses {
+				groups := literalQueryGroups(clause)
+				if len(groups) == 0 {
+					continue
+				}
+				parts = append(parts, "("+cjkSearchExpression(groups, "all")+")")
+			}
+			if len(parts) > 0 {
+				return strings.Join(parts, " OR ")
+			}
+		}
+	}
+	return cjkSearchExpression(literalQueryGroups(query), matchMode)
+}
+
 func cjkSearchExpression(groups [][]string, matchMode string) string {
 	alternatives := make([]string, 0, len(groups))
 	for _, group := range groups {
@@ -341,7 +360,7 @@ func (s *Store) searchCJKPreview(query string, opts SearchOptions, limit int) ([
 	}
 	ranked, err := index.Query(`SELECT d.rowid, bm25(documents,3.0,1.0,2.0) FROM documents d
 		JOIN ordering o ON o.id=d.rowid WHERE documents MATCH ?
-		ORDER BY (d.topic_key=?) DESC, bm25(documents,3.0,1.0,2.0), o.pinned DESC, o.last_recall_at DESC, o.created_at DESC, o.id DESC LIMIT ? OFFSET ?`, cjkSearchExpression(literalQueryGroups(query), opts.MatchMode), cjkIndexText(query), candidateLimit, maxSearchOffset(opts.Offset))
+		ORDER BY (d.topic_key=?) DESC, bm25(documents,3.0,1.0,2.0), o.pinned DESC, o.last_recall_at DESC, o.created_at DESC, o.id DESC LIMIT ? OFFSET ?`, cjkSearchExpressionForQuery(query, opts.MatchMode), cjkIndexText(query), candidateLimit, maxSearchOffset(opts.Offset))
 	if err != nil {
 		return nil, err
 	}
@@ -374,7 +393,16 @@ func (s *Store) searchCJKPreview(query string, opts SearchOptions, limit int) ([
 			break
 		}
 	}
-	return results, ranked.Err()
+	if err := ranked.Err(); err != nil {
+		return nil, err
+	}
+	if len(results) < limit {
+		terms, _ := literalQueryTerms(query)
+		if hasSingleHanTerm(terms) {
+			return s.searchSingleHanFallbackTx(tx, query, opts, limit, results)
+		}
+	}
+	return results, nil
 }
 
 func (s *Store) searchCJKRanked(query string, opts SearchOptions, limit int) ([]SearchResult, error) {
@@ -403,7 +431,7 @@ func (s *Store) searchCJKRanked(query string, opts SearchOptions, limit int) ([]
 			FROM observations_cjk_fts WHERE observations_cjk_fts MATCH ?
 		) f CROSS JOIN observations o ON o.id=f.fts_id
 		WHERE o.deleted_at IS NULL AND o.archived_at IS NULL`
-	args := []any{cjkSearchExpression(literalQueryGroups(query), opts.MatchMode)}
+	args := []any{cjkSearchExpressionForQuery(query, opts.MatchMode)}
 	sqlQ, args = appendSearchProjectScopeFilter(sqlQ, args, "o.", opts.Project, opts.Scope)
 	if opts.Type != "" {
 		sqlQ += " AND o.type=?"
@@ -453,10 +481,221 @@ func (s *Store) searchCJKRanked(query string, opts SearchOptions, limit int) ([]
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
+	if len(results) < limit && hasSingleHanTerm(terms) {
+		results, err = s.searchSingleHanFallbackTx(tx, query, opts, limit, results)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if err := s.commitHook(tx); err != nil {
 		return nil, err
 	}
 	return results, nil
+}
+
+func hasSingleHanTerm(terms []string) bool {
+	for _, term := range terms {
+		if containsHan(term) && len([]rune(term)) == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+// cjkFallbackClauses normalizes a query into OR-of-AND term groups so
+// single-Han fallback honors default AND, match_mode=any, and explicit OR.
+func cjkFallbackClauses(query, matchMode string) [][][]string {
+	if matchMode == "any" {
+		groups := literalQueryGroups(query)
+		clauses := make([][][]string, 0, len(groups))
+		for _, g := range groups {
+			if len(g) > 0 {
+				clauses = append(clauses, [][]string{g})
+			}
+		}
+		return clauses
+	}
+	if rawClauses, ok := splitExplicitORClauses(query); ok {
+		clauses := make([][][]string, 0, len(rawClauses))
+		for _, raw := range rawClauses {
+			if groups := literalQueryGroups(raw); len(groups) > 0 {
+				clauses = append(clauses, groups)
+			}
+		}
+		if len(clauses) > 0 {
+			return clauses
+		}
+	}
+	if groups := literalQueryGroups(query); len(groups) > 0 {
+		return [][][]string{groups}
+	}
+	return nil
+}
+
+// searchSingleHanFallbackTx supplements observations_cjk_fts when a query
+// includes a single Han character (which is not indexed inside 2+ char runs).
+// It runs inside the caller's snapshot transaction with bounded SQL filtering
+// and exact Go term-boundary verification so ASCII tokens stay boundary-safe.
+func (s *Store) searchSingleHanFallbackTx(tx *sql.Tx, query string, opts SearchOptions, limit int, existing []SearchResult) ([]SearchResult, error) {
+	remaining := limit - len(existing)
+	if remaining <= 0 {
+		return existing, nil
+	}
+	clauses := cjkFallbackClauses(query, opts.MatchMode)
+	if len(clauses) == 0 {
+		return existing, nil
+	}
+
+	haystack := `lower(o.title || char(10) || o.content || char(10) || ifnull(o.topic_key, ''))`
+	clauseSQL := make([]string, 0, len(clauses))
+	args := make([]any, 0, 16)
+	uniqueTerms := make([]string, 0, maxSubstringFallbackCandidates)
+	seenTerm := make(map[string]struct{}, maxSubstringFallbackCandidates)
+
+	for _, clause := range clauses {
+		termParts := make([]string, 0, len(clause))
+		for _, group := range clause {
+			for _, term := range group {
+				termParts = append(termParts, `instr(`+haystack+`, lower(?)) > 0`)
+				args = append(args, term)
+				if _, ok := seenTerm[term]; !ok && len(uniqueTerms) < maxSubstringFallbackCandidates {
+					seenTerm[term] = struct{}{}
+					uniqueTerms = append(uniqueTerms, term)
+				}
+			}
+		}
+		if len(termParts) > 0 {
+			clauseSQL = append(clauseSQL, "("+strings.Join(termParts, " AND ")+")")
+		}
+	}
+	if len(clauseSQL) == 0 {
+		return existing, nil
+	}
+
+	sqlQ := `SELECT ` + observationSelectColumns + `
+		FROM observations o
+		WHERE o.deleted_at IS NULL AND o.archived_at IS NULL AND (` + strings.Join(clauseSQL, " OR ") + `)`
+	sqlQ, args = appendSearchProjectScopeFilter(sqlQ, args, "o.", opts.Project, opts.Scope)
+	if opts.Type != "" {
+		sqlQ += " AND o.type=?"
+		args = append(args, opts.Type)
+	}
+	sqlQ += memoryClassProfileClause(opts.Profile, "o.memory_class")
+	if opts.Since != "" {
+		sqlQ += " AND o.created_at>=?"
+		args = append(args, opts.Since)
+	}
+	if opts.Until != "" {
+		sqlQ += " AND o.created_at<?"
+		args = append(args, opts.Until)
+	}
+	if opts.RootPath != "" {
+		sqlQ += " AND (o.memory_path=? OR o.memory_path LIKE ? ESCAPE '\\')"
+		args = append(args, opts.RootPath, searchPathPattern(opts.RootPath))
+	}
+	if !opts.IncludeStale {
+		sqlQ += " AND o.stale_at IS NULL AND o.summary_state != 'stale' AND " + validObservationSourcesSQL("o")
+	}
+
+	titleScoreParts := make([]string, 0, len(uniqueTerms))
+	titleArgs := make([]any, 0, len(uniqueTerms)*2)
+	for _, term := range uniqueTerms {
+		titleScoreParts = append(titleScoreParts, `(CASE WHEN instr(lower(o.title), lower(?)) > 0 THEN 3 ELSE 0 END + CASE WHEN instr(lower(ifnull(o.topic_key, '')), lower(?)) > 0 THEN 2 ELSE 0 END)`)
+		titleArgs = append(titleArgs, term, term)
+	}
+	titleScoreExpr := "0"
+	if len(titleScoreParts) > 0 {
+		titleScoreExpr = strings.Join(titleScoreParts, " + ")
+	}
+
+	scanLimit := remaining*5 + len(existing)
+	maxScan := s.cfg.MaxSearchResults * 4
+	if maxScan < 100 {
+		maxScan = 100
+	}
+	if scanLimit > maxScan {
+		scanLimit = maxScan
+	}
+	offset := 0
+	if len(existing) == 0 {
+		offset = maxSearchOffset(opts.Offset)
+	}
+
+	sqlQ += " ORDER BY (o.topic_key=?) DESC, (" + titleScoreExpr + ") DESC, o.pinned DESC, o.last_recall_at DESC, o.created_at DESC, o.id DESC LIMIT ? OFFSET ?"
+	args = append(args, query)
+	args = append(args, titleArgs...)
+	args = append(args, scanLimit, offset)
+
+	rows, err := s.queryItHook(tx, sqlQ, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	seen := make(map[int64]bool, len(existing))
+	for _, r := range existing {
+		seen[r.ID] = true
+	}
+
+	var fallback []SearchResult
+	for rows.Next() {
+		r, err := scanSearchObservation(rows)
+		if err != nil {
+			return nil, err
+		}
+		if seen[r.ID] {
+			continue
+		}
+		titleLower := strings.ToLower(r.Title)
+		contentLower := strings.ToLower(r.Content)
+		topicLower := strings.ToLower(derefString(r.TopicKey))
+		fullText := titleLower + "\n" + contentLower + "\n" + topicLower
+
+		matchedClause := false
+		for _, clause := range clauses {
+			if matchesQueryGroups(fullText, clause, "all") {
+				matchedClause = true
+				break
+			}
+		}
+		if !matchedClause {
+			continue
+		}
+
+		fieldScore := 0.0
+		for _, term := range uniqueTerms {
+			if containsSearchTerm(titleLower, term) {
+				fieldScore += 3
+			}
+			if containsSearchTerm(topicLower, term) {
+				fieldScore += 2
+			}
+			if containsSearchTerm(contentLower, term) {
+				fieldScore++
+			}
+		}
+		if fieldScore <= 0 {
+			fieldScore = 1
+		}
+		r.ScoreSource = "substring_match"
+		if r.TopicKey != nil && *r.TopicKey == query {
+			r.Rank = -1000
+		} else {
+			r.Rank = -0.01 * fieldScore
+		}
+		seen[r.ID] = true
+		fallback = append(fallback, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	orderSearchResultsByRecall(fallback)
+	if len(fallback) > remaining {
+		fallback = fallback[:remaining]
+	}
+	combined := append(existing, fallback...)
+	orderSearchResultsByRecall(combined)
+	return combined, nil
 }
 
 // quotedPhrases wraps each value in an FTS phrase, escaping embedded quotes.

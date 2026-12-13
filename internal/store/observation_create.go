@@ -23,7 +23,7 @@ func (s *Store) AddObservationNew(p AddObservationParams) (int64, error) {
 		return 0, errors.New("nonempty durable title and content required")
 	}
 	if len(p.Content) > s.cfg.MaxObservationLength || len(p.Overview) > s.cfg.MaxObservationLength {
-		return 0, errors.New("new knowledge exceeds observation length limit")
+		return 0, fmt.Errorf("new knowledge exceeds observation length limit (%d bytes)", s.cfg.MaxObservationLength)
 	}
 	if strings.TrimSpace(p.Type) == "" || len(p.Type) > 80 || strings.ContainsFunc(p.Type, unicode.IsControl) || len(p.Project) > 200 || strings.ContainsFunc(p.Project, unicode.IsControl) {
 		return 0, errors.New("bounded single-line type and project required")

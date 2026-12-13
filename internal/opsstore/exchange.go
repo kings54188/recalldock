@@ -46,7 +46,7 @@ func ReadInput(path string, value any) error {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(value); err != nil {
-		return errors.New("invalid input JSON schema")
+		return fmt.Errorf("invalid input JSON schema: %w", err)
 	}
 	var extra any
 	if dec.Decode(&extra) != io.EOF {

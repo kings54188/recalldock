@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"recalldock.local/recalldock/internal/cloud"
 	cloudauth "recalldock.local/recalldock/internal/cloud/auth"
 	"recalldock.local/recalldock/internal/cloud/cloudstore"
-	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 // openIsolatedCloudRuntimeSchema mirrors cloudstore's own

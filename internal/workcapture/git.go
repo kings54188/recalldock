@@ -42,6 +42,8 @@ func collectGitSnapshot(ctx context.Context, cwd string) *GitSnapshot {
 
 	if branch, err := runGitReadOnly(ctx, cwd, "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
 		snap.Branch = strings.TrimSpace(branch)
+	} else if symBranch, symErr := runGitReadOnly(ctx, cwd, "symbolic-ref", "--short", "HEAD"); symErr == nil {
+		snap.Branch = strings.TrimSpace(symBranch)
 	}
 	if head, err := runGitReadOnly(ctx, cwd, "rev-parse", "--short", "HEAD"); err == nil {
 		snap.HeadShort = strings.TrimSpace(head)

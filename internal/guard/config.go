@@ -689,7 +689,7 @@ func ResolveEffective(dataDir, host, cwd string) EffectiveConfig {
 			Retry:        retOn,
 			AutoSnapshot: autoSnapOn,
 		},
-		AutoSnapshot: autoSnapCfg,
+		AutoSnapshot:          autoSnapCfg,
 		MasterEnabled:         masterEnabled,
 		MasterSource:          masterSrc,
 		ConfigFilePresent:     exists,
