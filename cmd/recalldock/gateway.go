@@ -243,11 +243,23 @@ func runGateway(args []string) (err error) {
 		sub != "enable" && sub != "disable" && sub != "revoke"
 	var ops *opsstore.Store
 	if needsCatalog {
-		ops, err = opsstore.Open(dir, true)
-		if err != nil {
-			return err
+		if sub == "doctor" {
+			ops, err = opsstore.Open(dir, false)
+			if err != nil {
+				if !opsstore.IsMissing(err) {
+					return err
+				}
+				ops = nil
+			} else {
+				defer ops.Close()
+			}
+		} else {
+			ops, err = opsstore.Open(dir, true)
+			if err != nil {
+				return err
+			}
+			defer ops.Close()
 		}
-		defer ops.Close()
 	}
 	pool := gateway.NewPool(registry, ops)
 	defer pool.Close()

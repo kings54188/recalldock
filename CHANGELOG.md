@@ -4,6 +4,19 @@
 
 版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
 
+## 0.4.2 — 2026-12-13（日韩文 CJK 检索、默认 NOT/字面符、快照边界、并发建库与 `ai-flow`/CLI 修复）
+
+- **feat(store/search)** 将日文平假名（Hiragana）、片假名（Katakana，含长音符 `ー`/`ｰ` 与叠字符 `々`）及韩文谚文（Hangul）纳入 CJK 检索快路径、索引分词、单字符受限兜底、词项覆盖率与拼写建议边界，修复连续日文假名与韩文谚文词内子串（2+ 字及单字）检索归零问题（B2-08）。同时将 `store_metadata` 中的 CJK 索引版本标记由 `cjk_bm25_v1` 升级为 `cjk_bm25_v2`，已有数据库在首次写检索路径自动执行一次性投影重建，无需手工迁移，只读预览（`SearchPreview`）继续保持零持久化副作用。
+- **fix(ai-flow)** 私有开发总控 `tools/ai-flow.py new` 默认不再隐式调用 `recalldock search` 查询本机记忆库，避免未绑定克隆或隔离目录按项目名误查生产库（BUG-15）；如需在生成 `SPEC.md` 时检索历史记忆，须显式传入 `--with-memory` 或设置 `RECALLDOCK_FLOW_ENABLE_MEMORY=1`，且 `RECALLDOCK_FLOW_DISABLE_MEMORY=1` 继续保持最高禁用优先级。
+- **fix(workcapture/dsh)** 修复 `work capture --cwd <dir>` 命中祖先目录（如 `/tmp`、`$HOME`）的 DSH 会话时被 `loc.WorkspaceCWD` 覆盖显式 `--cwd`、导致快照落库错位与 `work read` 找不到任务的问题；仅允许从插件安装目录逃逸或向更具体子目录细化，禁止泛用祖先目录会话劫持显式项目路径，并为 CLI 捕获测试隔离临时 `HOME`/`USERPROFILE`。
+- **fix(opsstore/sqlite)** 修复全新未初始化 `operations.db` 在多进程首次并发写入（如并发 `work capture`/`work checkpoint`）时因 `PRAGMA journal_mode=WAL` 切换与初始建表 DDL 竞争触发 `SQLITE_BUSY` / `database lock timeout` 的问题；复用跨平台 `internal/filelock`（`.operations.init.lock`）在 `busyTimeout` 预算内串行化首次建库与 WAL/schema 迁移，并为已就绪 WAL + schema v2 数据库保留无写锁快路径与短退避重试。
+- **fix(store/search)** 修复默认非 `--raw-fts` 检索路径中 `hasFTSSyntax()` 仍拦截 `*`、`^`、字面 `NEAR` 或列样式 `field:val` 导致含此类字符/片段的连续中文查询跳过 `searchCJKRanked` 与子串兜底、结果归零且 `query_terms` 为空的问题（默认路径下这些字符按安全字面词处理）；同时在默认模式下支持非空子句之间的独立大写 `NOT` 排除语义（如 `PostgreSQL NOT RS256`、`连接池 NOT 令牌`，排除命中后续子句的记录而非被停用词表吞掉退化为 `AND`），普通小写 `not` 与悬空 `NOT` 仍保持字面检索；原生 FTS5 `NEAR`、前缀通配 `*`、行首 `^` 与列过滤（如 `title:foo`）仍需显式 `--raw-fts`（MCP `raw_fts: true`）；层级策略也在融合候选前按观察自身字段应用相同显式 `NOT` 排除，并只用正向子句选择层级节点。 [使用指南](docs/USER-GUIDE.md)
+- **fix(gateway/doctor)** 修复只读诊断命令 `recalldock gateway doctor` 以可写方式打开 `operations.db` 导致在空数据目录静默创建数据库文件的问题；改为只读打开，缺失时视工具目录为空且不创建文件。
+- **fix(cli/work)** 修复 `operations.db` 未初始化时 `work read`/`work history`/`work status`/`work export-ledger` 仍直接泄露底层 `lstat` 路径错误的问题，统一返回 `operations database is not initialized (...)` 语义提示且不创建数据库文件。
+- **fix(cli/guards)** `recalldock guards set` 支持 `doctor guards` 输出的完整模块名别名（`continuity_guard`/`privacy_guard`/`task_verifier`/`safe_retry`）及 `continuity warn`，校验 `--host` 必须属于合法宿主集合（`codex|claude-code|dsh|antigravity|gateway`）不再静默写入未知宿主，并统一错误前缀为 `recalldock:`。
+- **fix(cli/version)** 本地无 `-ldflags` 直接 `go build ./cmd/recalldock` 时忽略 Go 模块 VCS 伪版本与 `+dirty` 后缀并回落为 `dev`，避免私有主仓无同步 tag 时版本号倒退为 `0.3.31-...`；正式 tag 与 `-ldflags -X main.version=...` 注入行为保持不变。
+- **fix(cli/docs)** 顶层 `recalldock --help` 补充 `guards`，`projects --help` 概要补充 `unbind|bindings`；统一 `search ""`/`delete`/`timeline`/`guards` 错误前缀为 `recalldock:`，`delete <missing>` 不再泄露 `sql: no rows in result set`，`timeline`/`delete` 拒绝非正整数 ID 且移除重复 `not found`；`recalldock setup` 透传 `RECALLDOCK_SETUP_PROG=recalldock setup` 避免错误输出泄露 `usage: install-local.py`；同步 `docs/INSTALLATION.md` 中遗留的 `0.3.27` 版本示例至当前已发布版本 `0.4.1`。
+
 ## 0.4.1 — 2026-12-13（检索语义、SQLite 并发锁、CLI/网关体验与门禁修复）
 
 - **fix(store/search)** 修复中文混合检索含普通标点（如 `()`、`:`）或英文连接词（`and`/`or`）时被误判为 raw FTS 语法而跳过 `searchCJKRanked` 与子串兜底导致结果归零的问题；在默认非 `--raw-fts` 模式下支持独立大写 `OR` 分句析取（兼容纯英文如 `PostgreSQL OR RS256`、中文如 `连接池 OR 令牌`、中英混合及层级补充过滤），普通小写 `or` 仍按英语停用词处理，原生 `NEAR`/`NOT`/`*`/`^`/列过滤仍需显式 `--raw-fts`。 [使用指南](docs/USER-GUIDE.md)

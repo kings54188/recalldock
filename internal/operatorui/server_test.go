@@ -139,7 +139,7 @@ func TestUIReadOnlySearchDoesNotPersistCJKProjection(t *testing.T) {
 				}
 			}
 		}
-		if err := db.QueryRow("SELECT count(*) FROM store_metadata WHERE key='cjk_bm25_v1'").Scan(&values[2]); err != nil {
+		if err := db.QueryRow("SELECT count(*) FROM store_metadata WHERE key LIKE 'cjk_bm25_%'").Scan(&values[2]); err != nil {
 			t.Fatal(err)
 		}
 		return values

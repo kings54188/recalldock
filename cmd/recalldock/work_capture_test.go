@@ -9,6 +9,9 @@ import (
 )
 
 func TestWorkCaptureDryRunDoesNotTouchDataDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	cwd := t.TempDir()
 	dataDir := filepath.Join(t.TempDir(), "must-stay-absent")
 	t.Setenv("RECALLDOCK_DATA_DIR", dataDir)
@@ -32,6 +35,9 @@ func TestWorkCaptureDryRunDoesNotTouchDataDir(t *testing.T) {
 }
 
 func TestWorkCapturePersistsToTempOpsStoreAndWorkReadSurfacesIt(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	cwd := t.TempDir()
 	dataDir := t.TempDir()
 	t.Setenv("RECALLDOCK_DATA_DIR", dataDir)
@@ -80,6 +86,9 @@ func TestWorkCaptureRejectsInvalidFlags(t *testing.T) {
 }
 
 func TestWorkReadCWDAliasMatchesRoot(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	cwd := t.TempDir()
 	dataDir := t.TempDir()
 	t.Setenv("RECALLDOCK_DATA_DIR", dataDir)

@@ -59,7 +59,10 @@ func init() {
 		return
 	}
 	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
-		version = strings.TrimPrefix(info.Main.Version, "v")
+		v := strings.TrimPrefix(info.Main.Version, "v")
+		if !pseudoVersion.MatchString(v) && !strings.HasSuffix(v, "+dirty") {
+			version = v
+		}
 	}
 }
 
@@ -1040,8 +1043,7 @@ func cmdSearch(cfg store.Config) {
 
 	query := strings.Join(queryParts, " ")
 	if query == "" {
-		fmt.Fprintln(os.Stderr, "error: search query is required")
-		exitFunc(1)
+		fatal(errors.New("search query is required"))
 		return
 	}
 	if err := store.NormalizeSearchOptions(&opts); err != nil {
@@ -1765,9 +1767,8 @@ func cmdDeleteObservation(cfg store.Config) {
 	}
 
 	id, err := strconv.ParseInt(os.Args[2], 10, 64)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: invalid observation id %q\n", os.Args[2])
-		exitFunc(1)
+	if err != nil || id <= 0 {
+		fatal(fmt.Errorf("invalid observation id %q", os.Args[2]))
 		return
 	}
 
@@ -1934,9 +1935,9 @@ func cmdTimeline(cfg store.Config) {
 	}
 
 	obsID, err := strconv.ParseInt(os.Args[2], 10, 64)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: invalid observation id %q\n", os.Args[2])
-		exitFunc(1)
+	if err != nil || obsID <= 0 {
+		fatal(fmt.Errorf("invalid observation id %q (must be a positive integer)", os.Args[2]))
+		return
 	}
 
 	options, err := parseCLIOptions(os.Args[3:], []string{"--before", "--after"}, []string{"--json"})
@@ -3939,6 +3940,7 @@ Commands:
   review             Lifecycle/dependency/resource staleness inspection
   conflicts          Local conflict inspection/lexical scan; external --semantic disabled
   doctor             Read-only diagnostics; --json; --project PROJECT; --check CODE
+  guards             Runtime protection switches (status/enable/disable/set/allowlist/reset)
   backup [--json]    Verified private online SQLite snapshot (WAL-safe; no restore)
   export [file]      Operator JSON interchange (default recalldock-export.json)
   import <file>      Operator JSON import; never automatic discovery/migration

@@ -83,7 +83,7 @@ func Capture(ctx context.Context, opts CaptureOptions) (SnapshotCard, error) {
 
 	// 1. Host session discovery and streaming read-only log parsing.
 	loc, locateErr := locateSession(ctx, opts, canonicalCWD)
-	if loc != nil && loc.Host == HostDSH && loc.WorkspaceCWD != "" && !IsPluginInstallDir(loc.WorkspaceCWD) {
+	if loc != nil && loc.Host == HostDSH && shouldAdoptDSHWorkspaceCWD(canonicalCWD, loc.WorkspaceCWD) {
 		card.CWD = loc.WorkspaceCWD
 	}
 

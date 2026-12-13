@@ -99,7 +99,7 @@ func (s *Store) spellingCandidates(term string, opts SearchOptions) ([]string, e
 func replaceSearchTerm(query, term, replacement string) string {
 	query = strings.ToLower(query)
 	continuation := func(r rune) bool {
-		return (unicode.IsLetter(r) || unicode.IsDigit(r)) && !unicode.In(r, unicode.Han)
+		return (unicode.IsLetter(r) || unicode.IsDigit(r)) && !isCJKRune(r)
 	}
 	var out strings.Builder
 	written := 0

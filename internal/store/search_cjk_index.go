@@ -7,6 +7,10 @@ import (
 	"unicode"
 )
 
+// cjkIndexMetadataKey tracks the active CJK FTS tokenization version.
+// Bumping this key triggers an automatic one-time reindex of existing rows.
+const cjkIndexMetadataKey = "cjk_bm25_v2"
+
 // Synchronize dirty IDs and query the projection within one database snapshot.
 func (s *Store) syncCJKIndex(tx *sql.Tx) error {
 	_, err := s.execHook(tx, `
@@ -25,7 +29,7 @@ func (s *Store) syncCJKIndex(tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	marker, err := s.execHook(tx, `INSERT OR IGNORE INTO store_metadata(key, value) VALUES ('cjk_bm25_v1', 'ready')`)
+	marker, err := s.execHook(tx, `INSERT OR IGNORE INTO store_metadata(key, value) VALUES (?, 'ready')`, cjkIndexMetadataKey)
 	if err != nil {
 		return err
 	}
@@ -83,12 +87,12 @@ func (s *Store) syncCJKIndex(tx *sql.Tx) error {
 func cjkIndexText(value string) string {
 	var out strings.Builder
 	var run []rune
-	han := false
+	cjk := false
 	flush := func() {
 		if len(run) == 0 {
 			return
 		}
-		if !han || len(run) <= 2 {
+		if !cjk || len(run) <= 2 {
 			out.WriteString(string(run))
 			out.WriteByte(' ')
 		} else {
@@ -102,15 +106,15 @@ func cjkIndexText(value string) string {
 		run = nil
 	}
 	for _, r := range strings.ToLower(value) {
-		isHan := unicode.In(r, unicode.Han)
+		isCJK := isCJKRune(r)
 		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
 			flush()
 			continue
 		}
-		if len(run) > 0 && isHan != han {
+		if len(run) > 0 && isCJK != cjk {
 			flush()
 		}
-		han = isHan
+		cjk = isCJK
 		run = append(run, r)
 	}
 	flush()
@@ -145,7 +149,7 @@ var englishStopWords = map[string]bool{
 func literalQueryTerms(query string) (terms, ignored []string) {
 	seen := map[string]bool{}
 	var run []rune
-	han := false
+	cjk := false
 	flush := func() {
 		if len(run) == 0 {
 			return
@@ -157,7 +161,7 @@ func literalQueryTerms(query string) (terms, ignored []string) {
 			case "的", "了", "是", "在", "不", "和":
 				ignored = append(ignored, term)
 			default:
-				if !han && englishStopWords[term] {
+				if !cjk && englishStopWords[term] {
 					// Reported as ignored rather than silently dropped, so a caller
 					// can see which words the query was reduced to.
 					ignored = append(ignored, term)
@@ -169,15 +173,15 @@ func literalQueryTerms(query string) (terms, ignored []string) {
 		run = nil
 	}
 	for _, r := range strings.ToLower(query) {
-		isHan := unicode.In(r, unicode.Han)
+		isCJK := isCJKRune(r)
 		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
 			flush()
 			continue
 		}
-		if len(run) > 0 && isHan != han {
+		if len(run) > 0 && isCJK != cjk {
 			flush()
 		}
-		han = isHan
+		cjk = isCJK
 		run = append(run, r)
 	}
 	flush()
@@ -215,6 +219,28 @@ func matchesQueryGroups(text string, groups [][]string, mode string) bool {
 }
 
 func cjkSearchExpressionForQuery(query, matchMode string) string {
+	if pos, negs, ok := splitExplicitNOTClauses(query); ok {
+		posExpr := cjkPositiveExpressionForQuery(pos, matchMode)
+		if posExpr == "" {
+			return ""
+		}
+		expr := posExpr
+		for _, neg := range negs {
+			negTerms, _ := literalQueryTerms(neg)
+			if len(negTerms) == 0 || hasSingleCJKTerm(negTerms) {
+				continue
+			}
+			negExpr := cjkPositiveExpressionForQuery(neg, "all")
+			if negExpr != "" {
+				expr = "(" + expr + ") NOT (" + negExpr + ")"
+			}
+		}
+		return expr
+	}
+	return cjkPositiveExpressionForQuery(query, matchMode)
+}
+
+func cjkPositiveExpressionForQuery(query, matchMode string) string {
 	if matchMode != "any" {
 		if clauses, ok := splitExplicitORClauses(query); ok {
 			parts := make([]string, 0, len(clauses))
@@ -231,6 +257,21 @@ func cjkSearchExpressionForQuery(query, matchMode string) string {
 		}
 	}
 	return cjkSearchExpression(literalQueryGroups(query), matchMode)
+}
+
+func matchesAnyExcludedClause(obs Observation, negs []string) bool {
+	if len(negs) == 0 {
+		return false
+	}
+	haystack := strings.ToLower(obs.Title + "\n" + obs.Content + "\n" + derefString(obs.TopicKey))
+	for _, neg := range negs {
+		for _, groups := range cjkFallbackClauses(neg, "all") {
+			if matchesQueryGroups(haystack, groups, "all") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func cjkSearchExpression(groups [][]string, matchMode string) string {
@@ -266,7 +307,7 @@ func cjkSearchExpression(groups [][]string, matchMode string) string {
 // conjunctive form, so precision for ordinary two-character words is unchanged.
 func cjkTermExpression(term string) string {
 	runes := []rune(term)
-	if !containsHan(term) || len(runes) <= 2 {
+	if !containsCJK(term) || len(runes) <= 2 {
 		return `"` + strings.ReplaceAll(term, `"`, `""`) + `"`
 	}
 	grams := make([]string, 0, len(runes)-1)
@@ -354,13 +395,22 @@ func (s *Store) searchCJKPreview(query string, opts SearchOptions, limit int) ([
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
+	posQuery, negClauses, hasExplicitNOT := splitExplicitNOTClauses(query)
+	effectiveQuery := query
+	if hasExplicitNOT {
+		effectiveQuery = posQuery
+	}
 	candidateLimit := limit
-	if !opts.IncludeStale {
+	if !opts.IncludeStale || hasExplicitNOT {
 		candidateLimit = s.cfg.MaxSearchResults
+	}
+	matchExpr := cjkSearchExpressionForQuery(query, opts.MatchMode)
+	if strings.TrimSpace(matchExpr) == "" {
+		return nil, nil
 	}
 	ranked, err := index.Query(`SELECT d.rowid, bm25(documents,3.0,1.0,2.0) FROM documents d
 		JOIN ordering o ON o.id=d.rowid WHERE documents MATCH ?
-		ORDER BY (d.topic_key=?) DESC, bm25(documents,3.0,1.0,2.0), o.pinned DESC, o.last_recall_at DESC, o.created_at DESC, o.id DESC LIMIT ? OFFSET ?`, cjkSearchExpressionForQuery(query, opts.MatchMode), cjkIndexText(query), candidateLimit, maxSearchOffset(opts.Offset))
+		ORDER BY (d.topic_key=?) DESC, bm25(documents,3.0,1.0,2.0), o.pinned DESC, o.last_recall_at DESC, o.created_at DESC, o.id DESC LIMIT ? OFFSET ?`, matchExpr, cjkIndexText(effectiveQuery), candidateLimit, maxSearchOffset(opts.Offset))
 	if err != nil {
 		return nil, err
 	}
@@ -376,6 +426,9 @@ func (s *Store) searchCJKPreview(query string, opts SearchOptions, limit int) ([
 		if err != nil {
 			return nil, err
 		}
+		if hasExplicitNOT && matchesAnyExcludedClause(*obs, negClauses) {
+			continue
+		}
 		if !opts.IncludeStale {
 			valid, err := observationSourcesValidTx(tx, obs.SyncID)
 			if err != nil {
@@ -385,7 +438,7 @@ func (s *Store) searchCJKPreview(query string, opts SearchOptions, limit int) ([
 				continue
 			}
 		}
-		if obs.TopicKey != nil && *obs.TopicKey == query {
+		if obs.TopicKey != nil && *obs.TopicKey == effectiveQuery {
 			rank = -1000
 		}
 		results = append(results, SearchResult{Observation: *obs, Rank: rank, ScoreSource: "fts5_bm25"})
@@ -397,16 +450,21 @@ func (s *Store) searchCJKPreview(query string, opts SearchOptions, limit int) ([
 		return nil, err
 	}
 	if len(results) < limit {
-		terms, _ := literalQueryTerms(query)
-		if hasSingleHanTerm(terms) {
-			return s.searchSingleHanFallbackTx(tx, query, opts, limit, results)
+		terms, _ := literalQueryTerms(effectiveQuery)
+		if hasSingleCJKTerm(terms) {
+			return s.searchSingleCJKFallbackTx(tx, effectiveQuery, negClauses, opts, limit, results)
 		}
 	}
 	return results, nil
 }
 
 func (s *Store) searchCJKRanked(query string, opts SearchOptions, limit int) ([]SearchResult, error) {
-	terms, _ := literalQueryTerms(query)
+	posQuery, negClauses, hasExplicitNOT := splitExplicitNOTClauses(query)
+	effectiveQuery := query
+	if hasExplicitNOT {
+		effectiveQuery = posQuery
+	}
+	terms, _ := literalQueryTerms(effectiveQuery)
 	if len(terms) == 0 {
 		return nil, ErrQueryHasNoTerms
 	}
@@ -419,11 +477,19 @@ func (s *Store) searchCJKRanked(query string, opts SearchOptions, limit int) ([]
 	}
 	defer tx.Rollback()
 	// Acquire the writer before reading dirty IDs to avoid a read-to-write upgrade.
-	if _, err := s.execHook(tx, `UPDATE store_metadata SET value=value WHERE key='cjk_bm25_v1'`); err != nil {
+	if _, err := s.execHook(tx, `UPDATE store_metadata SET value=value WHERE key=?`, cjkIndexMetadataKey); err != nil {
 		return nil, err
 	}
 	if err := s.syncCJKIndex(tx); err != nil {
 		return nil, err
+	}
+	matchExpr := cjkSearchExpressionForQuery(query, opts.MatchMode)
+	if strings.TrimSpace(matchExpr) == "" {
+		return nil, nil
+	}
+	sqlLimit := limit
+	if hasExplicitNOT {
+		sqlLimit = s.cfg.MaxSearchResults
 	}
 	sqlQ := `SELECT ` + observationSelectColumns + `, f.cjk_rank
 		FROM (
@@ -431,7 +497,7 @@ func (s *Store) searchCJKRanked(query string, opts SearchOptions, limit int) ([]
 			FROM observations_cjk_fts WHERE observations_cjk_fts MATCH ?
 		) f CROSS JOIN observations o ON o.id=f.fts_id
 		WHERE o.deleted_at IS NULL AND o.archived_at IS NULL`
-	args := []any{cjkSearchExpressionForQuery(query, opts.MatchMode)}
+	args := []any{matchExpr}
 	sqlQ, args = appendSearchProjectScopeFilter(sqlQ, args, "o.", opts.Project, opts.Scope)
 	if opts.Type != "" {
 		sqlQ += " AND o.type=?"
@@ -454,7 +520,7 @@ func (s *Store) searchCJKRanked(query string, opts SearchOptions, limit int) ([]
 		sqlQ += " AND o.stale_at IS NULL AND o.summary_state != 'stale' AND " + validObservationSourcesSQL("o")
 	}
 	sqlQ += " ORDER BY (o.topic_key=?) DESC, f.cjk_rank, o.pinned DESC, o.last_recall_at DESC, o.created_at DESC, o.id DESC LIMIT ? OFFSET ?"
-	args = append(args, query, limit, maxSearchOffset(opts.Offset))
+	args = append(args, effectiveQuery, sqlLimit, maxSearchOffset(opts.Offset))
 	rows, err := s.queryItHook(tx, sqlQ, args...)
 	if err != nil {
 		return nil, err
@@ -467,12 +533,18 @@ func (s *Store) searchCJKRanked(query string, opts SearchOptions, limit int) ([]
 			rows.Close()
 			return nil, err
 		}
+		if hasExplicitNOT && matchesAnyExcludedClause(r.Observation, negClauses) {
+			continue
+		}
 		r.Rank = rank
 		r.ScoreSource = "fts5_bm25"
-		if r.TopicKey != nil && *r.TopicKey == query {
+		if r.TopicKey != nil && *r.TopicKey == effectiveQuery {
 			r.Rank = -1000
 		}
 		results = append(results, r)
+		if len(results) == limit {
+			break
+		}
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -481,8 +553,8 @@ func (s *Store) searchCJKRanked(query string, opts SearchOptions, limit int) ([]
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
-	if len(results) < limit && hasSingleHanTerm(terms) {
-		results, err = s.searchSingleHanFallbackTx(tx, query, opts, limit, results)
+	if len(results) < limit && hasSingleCJKTerm(terms) {
+		results, err = s.searchSingleCJKFallbackTx(tx, effectiveQuery, negClauses, opts, limit, results)
 		if err != nil {
 			return nil, err
 		}
@@ -493,9 +565,9 @@ func (s *Store) searchCJKRanked(query string, opts SearchOptions, limit int) ([]
 	return results, nil
 }
 
-func hasSingleHanTerm(terms []string) bool {
+func hasSingleCJKTerm(terms []string) bool {
 	for _, term := range terms {
-		if containsHan(term) && len([]rune(term)) == 1 {
+		if containsCJK(term) && len([]rune(term)) == 1 {
 			return true
 		}
 	}
@@ -532,11 +604,11 @@ func cjkFallbackClauses(query, matchMode string) [][][]string {
 	return nil
 }
 
-// searchSingleHanFallbackTx supplements observations_cjk_fts when a query
-// includes a single Han character (which is not indexed inside 2+ char runs).
+// searchSingleCJKFallbackTx supplements observations_cjk_fts when a query
+// includes a single CJK character (which is not indexed inside 2+ char runs).
 // It runs inside the caller's snapshot transaction with bounded SQL filtering
 // and exact Go term-boundary verification so ASCII tokens stay boundary-safe.
-func (s *Store) searchSingleHanFallbackTx(tx *sql.Tx, query string, opts SearchOptions, limit int, existing []SearchResult) ([]SearchResult, error) {
+func (s *Store) searchSingleCJKFallbackTx(tx *sql.Tx, query string, negClauses []string, opts SearchOptions, limit int, existing []SearchResult) ([]SearchResult, error) {
 	remaining := limit - len(existing)
 	if remaining <= 0 {
 		return existing, nil
@@ -659,6 +731,9 @@ func (s *Store) searchSingleHanFallbackTx(tx *sql.Tx, query string, opts SearchO
 			}
 		}
 		if !matchedClause {
+			continue
+		}
+		if len(negClauses) > 0 && matchesAnyExcludedClause(r.Observation, negClauses) {
 			continue
 		}
 

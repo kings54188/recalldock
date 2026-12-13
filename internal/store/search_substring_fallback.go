@@ -16,9 +16,16 @@ type substringFallbackPlan struct {
 	Required []string
 }
 
-func containsHan(value string) bool {
+func isCJKRune(r rune) bool {
+	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul) ||
+		r == '\u30fc' || // Katakana-Hiragana prolonged sound mark (ー)
+		r == '\uff70' || // Halfwidth Katakana-Hiragana prolonged sound mark (ｰ)
+		r == '\u3005' // Ideographic iteration mark (々)
+}
+
+func containsCJK(value string) bool {
 	for _, r := range value {
-		if unicode.In(r, unicode.Han) {
+		if isCJKRune(r) {
 			return true
 		}
 	}
@@ -30,7 +37,7 @@ func buildSubstringFallbackPlan(query string) substringFallbackPlan {
 	if query == "" {
 		return substringFallbackPlan{}
 	}
-	if containsHan(query) {
+	if containsCJK(query) {
 		return buildCJKFallbackPlan(query)
 	}
 
@@ -53,9 +60,9 @@ func buildSubstringFallbackPlan(query string) substringFallbackPlan {
 	return substringFallbackPlan{}
 }
 
-// buildCJKFallbackPlan emits overlapping 3-gram substrings for Han runs and
-// keeps whole tokens for coverage. unicode61 indexes a contiguous Han run as
-// one token, so a natural Chinese phrase otherwise cannot match a longer run.
+// buildCJKFallbackPlan emits overlapping 3-gram substrings for CJK runs and
+// keeps whole tokens for coverage. unicode61 indexes a contiguous CJK run as
+// one token, so a natural CJK phrase otherwise cannot match a longer run.
 func buildCJKFallbackPlan(query string) substringFallbackPlan {
 	terms := uniqueFallbackCandidates(strings.FieldsFunc(query, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.In(r, unicode.Dash)
@@ -77,10 +84,10 @@ func buildCJKFallbackPlan(query string) substringFallbackPlan {
 	for _, term := range terms {
 		appendCandidate(term)
 		var run []rune
-		han := false
+		cjk := false
 		flush := func() {
 			if len(run) >= 2 {
-				if !han || len(run) == 2 {
+				if !cjk || len(run) == 2 {
 					appendCandidate(string(run))
 				} else {
 					for i := 0; i+3 <= len(run); i++ {
@@ -92,15 +99,15 @@ func buildCJKFallbackPlan(query string) substringFallbackPlan {
 			run = nil
 		}
 		for _, r := range term {
-			isHan := unicode.In(r, unicode.Han)
+			isCJK := isCJKRune(r)
 			if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
 				flush()
 				continue
 			}
-			if len(run) > 0 && isHan != han {
+			if len(run) > 0 && isCJK != cjk {
 				flush()
 			}
-			han = isHan
+			cjk = isCJK
 			run = append(run, r)
 		}
 		flush()

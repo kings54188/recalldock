@@ -71,19 +71,44 @@ func cmdGuards(cfg store.Config) {
 		cmdGuardsAllowlist(cfg, args[1:])
 
 	default:
-		fmt.Fprintf(os.Stderr, "error: unknown guards subcommand %q\n", args[0])
 		printGuardsUsage()
-		exitFunc(1)
+		fatal(fmt.Errorf("unknown guards subcommand %q", args[0]))
+	}
+}
+
+func normalizeGuardModuleName(raw string) string {
+	mod := strings.ToLower(strings.TrimSpace(raw))
+	switch mod {
+	case "continuity_guard", "continuity-guard":
+		return "continuity"
+	case "privacy_guard", "privacy-guard":
+		return "privacy"
+	case "task_verifier", "task-verifier":
+		return "verifier"
+	case "safe_retry", "safe-retry":
+		return "retry"
+	case "auto-snapshot", "autosnapshot":
+		return "auto_snapshot"
+	default:
+		return mod
+	}
+}
+
+func isValidGuardHost(host string) bool {
+	switch host {
+	case "codex", "claude-code", "dsh", "antigravity", "gateway":
+		return true
+	default:
+		return false
 	}
 }
 
 func cmdGuardsSet(cfg store.Config, args []string) {
 	if len(args) < 2 {
-		fmt.Fprintln(os.Stderr, "error: usage: recalldock guards set <rabm|continuity|privacy|verifier|retry|auto_snapshot> <value> [--host HOST] [--root ABS_PATH]")
-		exitFunc(1)
+		fatal(fmt.Errorf("usage: recalldock guards set <rabm|continuity|privacy|verifier|retry|auto_snapshot> <value> [--host HOST] [--root ABS_PATH]"))
 		return
 	}
-	mod := strings.ToLower(strings.TrimSpace(args[0]))
+	mod := normalizeGuardModuleName(args[0])
 	val := strings.ToLower(strings.TrimSpace(args[1]))
 	hostOpt := ""
 	rootOpt := ""
@@ -91,32 +116,32 @@ func cmdGuardsSet(cfg store.Config, args []string) {
 		switch args[i] {
 		case "--host":
 			if i+1 >= len(args) {
-				fmt.Fprintln(os.Stderr, "error: --host requires a value")
-				exitFunc(1)
+				fatal(fmt.Errorf("--host requires a value"))
 				return
 			}
 			hostOpt = strings.ToLower(strings.TrimSpace(args[i+1]))
 			if hostOpt == "recalldock_gateway" {
 				hostOpt = "gateway"
 			}
+			if !isValidGuardHost(hostOpt) {
+				fatal(fmt.Errorf("unknown guard host %q (want codex|claude-code|dsh|antigravity|gateway)", args[i+1]))
+				return
+			}
 			i++
 		case "--root":
 			if i+1 >= len(args) {
-				fmt.Fprintln(os.Stderr, "error: --root requires an absolute path")
-				exitFunc(1)
+				fatal(fmt.Errorf("--root requires an absolute path"))
 				return
 			}
 			rootOpt = strings.TrimSpace(args[i+1])
 			if !filepath.IsAbs(rootOpt) {
-				fmt.Fprintln(os.Stderr, "error: --root must be an absolute path")
-				exitFunc(1)
+				fatal(fmt.Errorf("--root must be an absolute path"))
 				return
 			}
 			rootOpt = guard.CanonicalPath(rootOpt)
 			i++
 		default:
-			fmt.Fprintf(os.Stderr, "error: unknown flag %q\n", args[i])
-			exitFunc(1)
+			fatal(fmt.Errorf("unknown flag %q", args[i]))
 			return
 		}
 	}
@@ -286,15 +311,13 @@ func cmdGuardsSet(cfg store.Config, args []string) {
 
 func cmdGuardsAllowlist(cfg store.Config, args []string) {
 	if len(args) < 2 {
-		fmt.Fprintln(os.Stderr, "error: usage: recalldock guards allowlist <add-path|remove-path|add-prefix|remove-prefix> <value>")
-		exitFunc(1)
+		fatal(fmt.Errorf("usage: recalldock guards allowlist <add-path|remove-path|add-prefix|remove-prefix> <value>"))
 		return
 	}
 	action := strings.ToLower(strings.TrimSpace(args[0]))
 	val := strings.TrimSpace(args[1])
 	if val == "" {
-		fmt.Fprintln(os.Stderr, "error: allowlist value must not be empty")
-		exitFunc(1)
+		fatal(fmt.Errorf("allowlist value must not be empty"))
 		return
 	}
 	fcfg, _, err := guard.LoadConfigFile(cfg.DataDir)

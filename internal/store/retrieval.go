@@ -174,9 +174,13 @@ func (s *Store) SearchDetailed(query string, opts SearchOptions) (*SearchRespons
 	if opts.RawFTS && opts.Strategy != "" && opts.Strategy != SearchStrategyFlat {
 		response.FallbackReason = "raw_fts_flat_only"
 	}
-	if !opts.RawFTS && !hasFTSSyntax(query) {
-		response.QueryTerms, response.IgnoredTerms = literalQueryTerms(query)
-		response.QueryGroups = literalQueryGroups(query)
+	if !opts.RawFTS {
+		termSource := query
+		if pos, _, hasNOT := splitExplicitNOTClauses(query); hasNOT {
+			termSource = pos
+		}
+		response.QueryTerms, response.IgnoredTerms = literalQueryTerms(termSource)
+		response.QueryGroups = literalQueryGroups(termSource)
 	}
 	trace := make([]SearchTraceEntry, 0, len(flatResults)+8)
 	for _, candidate := range fuseSearchCandidates(query, flatResults, nil, nil) {
@@ -214,6 +218,17 @@ func (s *Store) SearchDetailed(query string, opts SearchOptions) (*SearchRespons
 				return nil, hierarchyErr
 			}
 			hierarchyResults = filterSearchOptions(hierarchyResults, filterOpts)
+			if !opts.RawFTS {
+				if _, negClauses, hasNOT := splitExplicitNOTClauses(query); hasNOT {
+					filtered := hierarchyResults[:0]
+					for _, result := range hierarchyResults {
+						if !matchesAnyExcludedClause(result.Observation, negClauses) {
+							filtered = append(filtered, result)
+						}
+					}
+					hierarchyResults = filtered
+				}
+			}
 			if opts.MatchMode != "any" {
 				if clauses, hasOR := splitExplicitORClauses(query); hasOR && !opts.RawFTS {
 					hierarchyResults = filterAnyClauseTerms(hierarchyResults, clauses)
@@ -524,14 +539,20 @@ func isSemanticMemoryClass(class string) bool {
 
 func (s *Store) findHierarchyNodes(query string, opts SearchOptions, maxDepth int, timeBudget time.Duration) ([]hierarchyNodeCandidate, []SearchTraceEntry, error) {
 	started := time.Now()
-	queryTerms := searchTerms(query)
-	queryGroups := literalQueryGroups(query)
+	positiveQuery := query
+	if !opts.RawFTS {
+		if pos, _, hasNOT := splitExplicitNOTClauses(query); hasNOT {
+			positiveQuery = pos
+		}
+	}
+	queryTerms := searchTerms(positiveQuery)
+	queryGroups := literalQueryGroups(positiveQuery)
 	if len(queryTerms) == 0 {
 		return nil, nil, nil
 	}
 	var clauseGroups [][][]string
 	if opts.MatchMode != "any" && !opts.RawFTS {
-		if clauses, hasOR := splitExplicitORClauses(query); hasOR {
+		if clauses, hasOR := splitExplicitORClauses(positiveQuery); hasOR {
 			clauseGroups = make([][][]string, 0, len(clauses))
 			for _, clause := range clauses {
 				if groups := literalQueryGroups(clause); len(groups) > 0 {
@@ -858,7 +879,7 @@ func lexicalCoverage(query string, result SearchResult) (float64, int) {
 			continue
 		}
 		runes := []rune(term)
-		if containsHan(term) && len(runes) >= 3 {
+		if containsCJK(term) && len(runes) >= 3 {
 			for i := 0; i+3 <= len(runes); i++ {
 				if strings.Contains(text, string(runes[i:i+3])) {
 					matched++
@@ -997,7 +1018,7 @@ func containsSearchTerm(text, term string) bool {
 	if term == "" {
 		return false
 	}
-	if containsHan(term) {
+	if containsCJK(term) {
 		return strings.Contains(text, term)
 	}
 	hasASCII := false

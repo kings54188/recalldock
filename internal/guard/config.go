@@ -427,7 +427,7 @@ func parseContinuityModeString(raw string, enabled bool) (ContinuityMode, bool) 
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "off", "0", "false", "disabled":
 		return ContinuityOff, true
-	case "on", "1", "true", "active", "enabled":
+	case "on", "1", "true", "active", "enabled", "warn":
 		return ContinuityActive, true
 	case "strict", "require_durable":
 		return ContinuityStrict, true

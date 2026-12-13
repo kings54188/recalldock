@@ -4429,7 +4429,7 @@ func (s *Store) Timeline(observationID int64, before, after int) (*TimelineResul
 	// 1. Get the focus observation
 	focus, err := s.GetObservation(observationID)
 	if err != nil {
-		return nil, fmt.Errorf("timeline: observation #%d not found: %w", observationID, err)
+		return nil, fmt.Errorf("timeline: observation #%d: %w", observationID, err)
 	}
 
 	// 2. Get session info
@@ -4613,7 +4613,7 @@ func (s *Store) search(query string, opts SearchOptions) ([]SearchResult, error)
 	if limit > s.cfg.MaxSearchResults {
 		limit = s.cfg.MaxSearchResults
 	}
-	if containsHan(query) && !opts.RawFTS && !hasFTSSyntax(query) {
+	if containsCJK(query) && !opts.RawFTS {
 		return s.searchCJKRanked(query, opts, limit)
 	}
 
@@ -4675,11 +4675,15 @@ func (s *Store) search(query string, opts SearchOptions) ([]SearchResult, error)
 	// Build FTS5 query: "all" (default) uses AND semantics; "any" uses OR for broader recall.
 	// Explicit uppercase `OR` between non-empty clauses also executes disjunction
 	// over per-clause AND expressions so queries like `PostgreSQL OR RS256` do not
-	// silently degrade into AND.
+	// silently degrade into AND. Explicit uppercase `NOT` excludes matching
+	// documents rather than requiring the literal token "NOT".
 	var ftsQuery string
 	_, hasExplicitOR := splitExplicitORClauses(query)
+	_, _, hasExplicitNOT := splitExplicitNOTClauses(query)
 	if opts.RawFTS {
 		ftsQuery = query
+	} else if hasExplicitNOT {
+		ftsQuery = sanitizeFTSWithExplicitNOT(query, opts.MatchMode)
 	} else if opts.MatchMode == "any" {
 		ftsQuery = sanitizeFTSCandidates(query)
 	} else if hasExplicitOR {
@@ -4772,7 +4776,7 @@ func (s *Store) search(query string, opts SearchOptions) ([]SearchResult, error)
 		return nil, err
 	}
 
-	if !opts.RawFTS && opts.MatchMode != "any" && !hasExplicitOR && len(results) < limit && !hasFTSSyntax(query) {
+	if !opts.RawFTS && opts.MatchMode != "any" && !hasExplicitOR && !hasExplicitNOT && len(results) < limit {
 		fallback, err := s.searchSubstringFallback(query, opts, limit-len(results), seen)
 		if err != nil {
 			return nil, fmt.Errorf("search substring fallback: %w", err)
@@ -9268,6 +9272,66 @@ func sanitizeFTSWithExplicitOR(query string) string {
 		return sanitizeFTS(query)
 	}
 	return strings.Join(parts, " OR ")
+}
+
+// splitExplicitNOTClauses splits a non-raw query on standalone uppercase `NOT`
+// tokens separating non-empty clauses (e.g. `PostgreSQL NOT RS256` or
+// `连接池 NOT 令牌`). Lowercase `not` stays an ordinary literal term, and
+// leading/trailing/adjacent `NOT` tokens fall back to ordinary literal search.
+func splitExplicitNOTClauses(query string) (string, []string, bool) {
+	fields := strings.Fields(query)
+	if len(fields) < 3 {
+		return "", nil, false
+	}
+	var clauses []string
+	var cur []string
+	sawNOT := false
+	for _, f := range fields {
+		if f == "NOT" {
+			if len(cur) == 0 {
+				return "", nil, false
+			}
+			clauses = append(clauses, strings.Join(cur, " "))
+			cur = nil
+			sawNOT = true
+			continue
+		}
+		cur = append(cur, f)
+	}
+	if !sawNOT || len(cur) == 0 {
+		return "", nil, false
+	}
+	clauses = append(clauses, strings.Join(cur, " "))
+	return clauses[0], clauses[1:], true
+}
+
+func sanitizeFTSPositiveClause(clause, matchMode string) string {
+	if matchMode == "any" {
+		return sanitizeFTSCandidates(clause)
+	}
+	if _, hasOR := splitExplicitORClauses(clause); hasOR {
+		return sanitizeFTSWithExplicitOR(clause)
+	}
+	return sanitizeFTS(clause)
+}
+
+func sanitizeFTSWithExplicitNOT(query, matchMode string) string {
+	pos, negs, ok := splitExplicitNOTClauses(query)
+	if !ok {
+		return sanitizeFTSPositiveClause(query, matchMode)
+	}
+	expr := sanitizeFTSPositiveClause(pos, matchMode)
+	if expr == "" {
+		return ""
+	}
+	for _, neg := range negs {
+		negExpr := sanitizeFTSPositiveClause(neg, "all")
+		if negExpr == "" {
+			continue
+		}
+		expr = "(" + expr + ") NOT (" + negExpr + ")"
+	}
+	return expr
 }
 
 func literalFTSQuery(query, separator string) string {

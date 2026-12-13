@@ -71,8 +71,8 @@ func TestGatewayRegistryOnlyCommandsSkipOperationsDB(t *testing.T) {
 }
 
 // TestGatewayCatalogCommandsStillOpenOperationsDB is the converse guard: the fix
-// above must not starve the commands that genuinely need the catalog. Without
-// this, a future over-correction could silently break discovery and serving.
+// above must not break commands that read or write the catalog, while keeping
+// read-only `gateway doctor` free of database-creation side effects (B2-04).
 func TestGatewayCatalogCommandsStillOpenOperationsDB(t *testing.T) {
 	home := t.TempDir()
 	dataDir := filepath.Join(home, "rd-data")
@@ -82,12 +82,12 @@ func TestGatewayCatalogCommandsStillOpenOperationsDB(t *testing.T) {
 	t.Setenv("RECALLDOCK_DATA_DIR", dataDir)
 	t.Setenv("RECALLDOCK_GATEWAY_REGISTRY", registry)
 
-	// doctor reads the cached catalog through StaleGrants, so it needs the
-	// database and must not fail just because nothing was discovered yet.
+	// doctor reads the cached catalog through StaleGrants, must not fail just
+	// because nothing was discovered yet, and must not create operations.db.
 	if err := runGateway([]string{"doctor"}); err != nil {
 		t.Fatalf("gateway doctor: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dataDir, "operations.db")); err != nil {
-		t.Fatalf("gateway doctor did not open the operations database it reads: %v", err)
+	if _, err := os.Stat(filepath.Join(dataDir, "operations.db")); !os.IsNotExist(err) {
+		t.Fatalf("read-only gateway doctor created operations.db: %v", err)
 	}
 }

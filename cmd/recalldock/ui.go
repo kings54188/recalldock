@@ -97,7 +97,7 @@ func cmdUI(cfg store.Config) {
 
 // uiDisplayVersion trims Go module pseudo-versions (dev builds) to "dev" so the
 // header does not show a 40-character build string with a dirty marker.
-var pseudoVersion = regexp.MustCompile(`-\d{14}-[0-9a-f]{12}`)
+var pseudoVersion = regexp.MustCompile(`(?:-(?:0\.)?|\.0\.)\d{14}-[0-9a-f]{12}`)
 
 func uiDisplayVersion(value string) string {
 	value = strings.TrimSpace(value)

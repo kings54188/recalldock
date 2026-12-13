@@ -719,7 +719,7 @@ func (o *Observer) locateForObserver(ctx context.Context, cwd string) (*LocatedS
 			return nil, ""
 		}
 		targetCWD := cwd
-		if loc.Host == HostDSH && loc.WorkspaceCWD != "" && !IsPluginInstallDir(loc.WorkspaceCWD) {
+		if loc.Host == HostDSH && shouldAdoptDSHWorkspaceCWD(cwd, loc.WorkspaceCWD) {
 			targetCWD = loc.WorkspaceCWD
 		}
 		return loc, targetCWD

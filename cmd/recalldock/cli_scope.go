@@ -1,6 +1,8 @@
 package main
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -321,7 +323,10 @@ func resolveCLIWriteOwner(s *store.Store, owner string) (string, error) {
 func requireCLIObservationWrite(s *store.Store, id int64) (string, error) {
 	owner, err := s.ObservationProjectIncludingDeleted(id)
 	if err != nil {
-		return "", fmt.Errorf("observation %d not found: %w", id, err)
+		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, store.ErrObservationNotFound) {
+			return "", fmt.Errorf("observation %d not found", id)
+		}
+		return "", fmt.Errorf("observation %d lookup failed: %w", id, err)
 	}
 	return resolveCLIWriteOwner(s, owner)
 }

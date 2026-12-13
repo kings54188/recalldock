@@ -606,6 +606,9 @@ func locateDSHSession(overrideDir, canonicalCWD string) (*LocatedSession, string
 	// 1. Fast path: check encoded cwd and up to 4 ancestor directories.
 	cur := canonicalCWD
 	for depth := 0; depth < 5 && cur != "" && cur != string(filepath.Separator); depth++ {
+		if depth > 0 && isGenericAncestorDir(cur) {
+			break
+		}
 		projDir := filepath.Join(rootDir, encodeDSHProjectDir(cur))
 		if loc := newestDSHSessionInDir(projDir, canonicalCWD, depth == 0); loc != nil {
 			return loc, ""
@@ -734,7 +737,7 @@ func matchDSHSessionDirByHeader(projDir, canonicalCWD string) (*LocatedSession, 
 			continue
 		}
 		rank := comparePathMatch(canonicalPath(hdr.CWD), canonicalCWD)
-		if rank == 0 {
+		if rank == 0 || (rank == 2 && isGenericAncestorDir(hdr.CWD)) {
 			return nil, 0 // All sessions in this projDir share the same cwd.
 		}
 		st, err := os.Stat(f)
@@ -773,6 +776,43 @@ func resolveSessionWorkspaceCWD(rawCWD string) string {
 		return ""
 	}
 	return cleaned
+}
+
+// shouldAdoptDSHWorkspaceCWD reports whether a located DSH session's
+// WorkspaceCWD may refine requestedCWD. It allows refining downward to a more
+// specific descendant workspace (for example when DSH MCP launches in $HOME
+// while the active session runs in $HOME/projects/foo) or escaping a plugin
+// install directory, while preventing ancestor sessions (such as /tmp or a
+// parent directory) from hijacking an explicit project CWD.
+func shouldAdoptDSHWorkspaceCWD(requestedCWD, workspaceCWD string) bool {
+	if workspaceCWD == "" || IsPluginInstallDir(workspaceCWD) {
+		return false
+	}
+	if requestedCWD == "" || IsPluginInstallDir(requestedCWD) {
+		return true
+	}
+	return comparePathMatch(workspaceCWD, requestedCWD) == 1
+}
+
+// isGenericAncestorDir reports whether dir is a shared system/user root
+// (filesystem root, temp directory, or user home) that should not be matched
+// as an ancestor DSH session for a concrete subdirectory.
+func isGenericAncestorDir(dir string) bool {
+	n := normalizeSlashPath(canonicalPath(dir))
+	if n == "" || n == "/" || (len(n) == 2 && n[1] == ':') {
+		return true
+	}
+	for _, cand := range []string{"/tmp", "/var/tmp", os.TempDir()} {
+		if cand != "" && n == normalizeSlashPath(canonicalPath(cand)) {
+			return true
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if n == normalizeSlashPath(canonicalPath(home)) {
+			return true
+		}
+	}
+	return false
 }
 
 type dshSessionHeader struct {

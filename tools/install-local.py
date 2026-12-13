@@ -379,7 +379,8 @@ def print_human_plan(preview, hosts, backup_dir=None):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    prog = os.environ.get('RECALLDOCK_SETUP_PROG') or None
+    parser = argparse.ArgumentParser(prog=prog, description=__doc__)
     parser.add_argument('--release', type=Path, help='path to extracted release directory (defaults to script parent)')
     parser.add_argument('--home', type=Path, help='target user home directory (defaults to current HOME)')
     parser.add_argument('--data-dir', type=Path, help='explicit existing data directory for policy hardening; defaults to HOME/.recalldock; no database reads')

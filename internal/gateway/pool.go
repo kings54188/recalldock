@@ -1237,7 +1237,7 @@ func (p *Pool) StaleGrants() ([]StaleGrant, error) {
 	}
 	stale := []StaleGrant{}
 	for id, server := range reg.Servers {
-		if len(server.Grants) == 0 {
+		if len(server.Grants) == 0 || p.Ops == nil {
 			continue
 		}
 		catalog, err := p.Ops.LoadCatalog(id)

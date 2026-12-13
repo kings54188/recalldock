@@ -50,6 +50,7 @@ func runLocalSetup(args []string) error {
 		return errors.New("setup requires Python 3.11+; the memory runtime does not require Python")
 	}
 	cmd := exec.Command(python, append([]string{script}, args...)...)
+	cmd.Env = append(os.Environ(), "RECALLDOCK_SETUP_PROG=recalldock setup")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("local install did not complete: %w", err)

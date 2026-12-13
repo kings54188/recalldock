@@ -58,7 +58,7 @@ var commandHelp = map[string]string{
 	"import":                             "import <file.json>",
 	"sync":                               "sync [--import | --status] [--project PROJECT | --all] (local chunks only; cloud disabled)",
 	"sync cleanup":                       "sync cleanup --non-enrolled [--dry-run | --apply --all] [--json]",
-	"projects":                           "projects <create|adopt|delete|bind|activate|budget|registry|current|list|consolidate|prune>",
+	"projects":                           "projects <create|adopt|delete|bind|unbind|bindings|activate|budget|registry|current|list|consolidate|prune>",
 	"projects create":                    "projects create --name NAME (creates an unbound stable identity)",
 	"projects adopt":                     "projects adopt --name LEGACY_NAME (register an existing name-keyed bucket; no binding, no guessing)",
 	"projects delete":                    "projects delete --project PROJECT_ID --confirm (delete an empty identity with no bindings/observations/sessions/candidates; irreversible)",
