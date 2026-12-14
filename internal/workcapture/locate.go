@@ -453,7 +453,11 @@ func matchWorkspaceURIs(urisJSON, canonicalCWD string) int {
 		if p == "" {
 			continue
 		}
-		rank := comparePathMatch(canonicalPath(p), canonicalCWD)
+		canonicalWorkspace := canonicalPath(p)
+		rank := comparePathMatch(canonicalWorkspace, canonicalCWD)
+		if rank == 2 && isGenericAncestorDir(canonicalWorkspace) {
+			continue
+		}
 		if rank > best {
 			best = rank
 		}
@@ -947,6 +951,9 @@ func locateClaudeSession(overrideDir, canonicalCWD string) (*LocatedSession, str
 	// 1. Fast path: check encoded cwd and up to 3 ancestor directories.
 	cur := canonicalCWD
 	for depth := 0; depth < 4 && cur != "" && cur != string(filepath.Separator); depth++ {
+		if depth > 0 && isGenericAncestorDir(cur) {
+			break
+		}
 		projDir := filepath.Join(rootDir, encodeClaudeProjectDir(cur))
 		if loc, _ := newestClaudeSessionInDir(projDir, canonicalCWD, depth == 0); loc != nil {
 			return loc, ""
@@ -1029,6 +1036,9 @@ func newestClaudeSessionInDir(projDir, canonicalCWD string, exactHint bool) (*Lo
 		if meta.CWD != "" {
 			wsCWD = canonicalPath(meta.CWD)
 			rank = comparePathMatch(wsCWD, canonicalCWD)
+			if rank == 2 && isGenericAncestorDir(wsCWD) {
+				continue
+			}
 			if rank == 0 {
 				continue
 			}
@@ -1172,8 +1182,10 @@ func locateCodexSession(overrideDir, canonicalCWD string) (*LocatedSession, stri
 		if meta.CWD != "" {
 			cp := canonicalPath(meta.CWD)
 			if r := comparePathMatch(cp, canonicalCWD); r > rank {
-				rank = r
-				wsCWD = cp
+				if r != 2 || !isGenericAncestorDir(cp) {
+					rank = r
+					wsCWD = cp
+				}
 			}
 		}
 		for _, root := range meta.Roots {
@@ -1182,8 +1194,10 @@ func locateCodexSession(overrideDir, canonicalCWD string) (*LocatedSession, stri
 			}
 			cp := canonicalPath(root)
 			if r := comparePathMatch(cp, canonicalCWD); r > rank {
-				rank = r
-				wsCWD = cp
+				if r != 2 || !isGenericAncestorDir(cp) {
+					rank = r
+					wsCWD = cp
+				}
 			}
 		}
 		if rank == 0 {

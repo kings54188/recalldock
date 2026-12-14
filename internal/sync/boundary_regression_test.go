@@ -76,6 +76,79 @@ func TestFileTransportManifestWriteBoundaries(t *testing.T) {
 	}
 }
 
+func TestFileTransportRejectsInternalManifestSymlink(t *testing.T) {
+	root := t.TempDir()
+	sentinel := filepath.Join(root, "sentinel.json")
+	want := []byte("preserve this file")
+	if err := os.WriteFile(sentinel, want, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("sentinel.json", filepath.Join(root, "manifest.json")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := NewFileTransport(root).WriteManifest(&Manifest{Version: 2}); err == nil {
+		t.Fatal("manifest symlink to an in-root file was accepted")
+	}
+	got, err := os.ReadFile(sentinel)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("sentinel changed: got %q, err=%v", got, err)
+	}
+}
+
+func TestFileTransportRejectsInternalChunkSymlinkAndKeepsCreateOnly(t *testing.T) {
+	root := t.TempDir()
+	chunks := filepath.Join(root, "chunks")
+	if err := os.Mkdir(chunks, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(root, "sentinel.gz")
+	want := []byte("preserve this chunk")
+	if err := os.WriteFile(sentinel, want, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../sentinel.gz", filepath.Join(chunks, "aabbccdd.jsonl.gz")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := NewFileTransport(root).WriteChunk("aabbccdd", []byte("{}"), ChunkEntry{}); err == nil {
+		t.Fatal("chunk symlink to an in-root file was accepted")
+	}
+	got, err := os.ReadFile(sentinel)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("sentinel changed: got %q, err=%v", got, err)
+	}
+
+	regular := filepath.Join(chunks, "11223344.jsonl.gz")
+	if err := os.WriteFile(regular, want, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewFileTransport(root).WriteChunk("11223344", []byte("{}"), ChunkEntry{}); err == nil {
+		t.Fatal("existing chunk was overwritten")
+	}
+	got, err = os.ReadFile(regular)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("existing chunk changed: got %q, err=%v", got, err)
+	}
+}
+
+func TestFileTransportWriteThroughSymlinkedRoot(t *testing.T) {
+	parent := t.TempDir()
+	actual := filepath.Join(parent, "actual")
+	if err := os.Mkdir(actual, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(parent, "alias")
+	if err := os.Symlink(actual, alias); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	ft := NewFileTransport(alias)
+	if err := ft.WriteManifest(&Manifest{Version: 1}); err != nil {
+		t.Fatalf("manifest through symlinked root: %v", err)
+	}
+	if err := ft.WriteChunk("aabbccdd", []byte("{}"), ChunkEntry{}); err != nil {
+		t.Fatalf("chunk through symlinked root: %v", err)
+	}
+}
+
 func TestSyncRejectsConcatenatedGzipOverLimit(t *testing.T) {
 	var compressed bytes.Buffer
 	for i := 0; i < 2; i++ {

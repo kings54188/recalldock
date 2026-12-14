@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"strings"
 	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // cjkIndexMetadataKey tracks the active CJK FTS tokenization version.
 // Bumping this key triggers an automatic one-time reindex of existing rows.
-const cjkIndexMetadataKey = "cjk_bm25_v2"
+const cjkIndexMetadataKey = "cjk_bm25_v3"
 
 // Synchronize dirty IDs and query the projection within one database snapshot.
 func (s *Store) syncCJKIndex(tx *sql.Tx) error {
@@ -85,6 +87,7 @@ func (s *Store) syncCJKIndex(tx *sql.Tx) error {
 }
 
 func cjkIndexText(value string) string {
+	value = norm.NFKC.String(value)
 	var out strings.Builder
 	var run []rune
 	cjk := false
@@ -92,10 +95,18 @@ func cjkIndexText(value string) string {
 		if len(run) == 0 {
 			return
 		}
-		if !cjk || len(run) <= 2 {
+		if !cjk {
 			out.WriteString(string(run))
 			out.WriteByte(' ')
 		} else {
+			for i := range run {
+				out.WriteRune(run[i])
+				out.WriteByte(' ')
+			}
+			if len(run) <= 2 {
+				out.WriteString(string(run))
+				out.WriteByte(' ')
+			}
 			for n := 2; n <= 3; n++ {
 				for i := 0; i+n <= len(run); i++ {
 					out.WriteString(string(run[i : i+n]))
@@ -263,7 +274,7 @@ func matchesAnyExcludedClause(obs Observation, negs []string) bool {
 	if len(negs) == 0 {
 		return false
 	}
-	haystack := strings.ToLower(obs.Title + "\n" + obs.Content + "\n" + derefString(obs.TopicKey))
+	haystack := strings.ToLower(norm.NFKC.String(obs.Title + "\n" + obs.Content + "\n" + derefString(obs.TopicKey)))
 	for _, neg := range negs {
 		for _, groups := range cjkFallbackClauses(neg, "all") {
 			if matchesQueryGroups(haystack, groups, "all") {
@@ -721,7 +732,7 @@ func (s *Store) searchSingleCJKFallbackTx(tx *sql.Tx, query string, negClauses [
 		titleLower := strings.ToLower(r.Title)
 		contentLower := strings.ToLower(r.Content)
 		topicLower := strings.ToLower(derefString(r.TopicKey))
-		fullText := titleLower + "\n" + contentLower + "\n" + topicLower
+		fullText := strings.ToLower(norm.NFKC.String(r.Title + "\n" + r.Content + "\n" + derefString(r.TopicKey)))
 
 		matchedClause := false
 		for _, clause := range clauses {

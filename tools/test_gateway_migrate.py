@@ -2,12 +2,14 @@
 """Synthetic migration/rollback tests; never touch real host configuration."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).with_name('gateway-migrate.py')
 spec = importlib.util.spec_from_file_location('migration', SCRIPT)
@@ -16,6 +18,43 @@ spec.loader.exec_module(m)
 
 
 class MigrationTest(unittest.TestCase):
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.enterContext(mock.patch.dict(os.environ, HOME=home.name))
+
+    def test_b3_01_rollback_checks_all_paths_before_restoring(self):
+        for change in ('target', 'relative', 'absolute', 'symlink'):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                backup = root / 'backup'
+                config, launcher = root / 'config', root / 'launcher'
+                config.write_bytes(b'original')
+                prepared = [(dict(path=str(path)), *m.state(path), b'installed')
+                            for path in (config, launcher)]
+                m.apply_locked(prepared, backup)
+                manifest = backup / 'rollback.json'
+                record = json.loads(manifest.read_bytes())
+                item = record['files'][0]
+                outside = root / 'outside'
+                outside.write_bytes(b'installed' if change == 'target' else b'original')
+                if change == 'target':
+                    item['path'] = str(outside)
+                elif change == 'symlink':
+                    original = backup / item['backup']
+                    original.rename(backup / 'saved')
+                    original.symlink_to(outside)
+                else:
+                    item['backup'] = '../outside' if change == 'relative' else str(outside)
+                if change != 'symlink':
+                    manifest.write_text(json.dumps(record))
+                before = outside.read_bytes()
+                with self.assertRaises(ValueError):
+                    m.rollback(backup)
+                self.assertEqual(outside.read_bytes(), before)
+                self.assertEqual(config.read_bytes(), b'installed')
+                self.assertEqual(launcher.read_bytes(), b'installed')
+
     def test_rollback_retains_security_policy_and_refuses_unsafe_reversion(self):
         with tempfile.TemporaryDirectory(prefix='security-policy-migration-') as tmp:
             root=Path(tmp);policy=root/'policy.json';launcher=root/'launcher'
@@ -95,19 +134,23 @@ class MigrationTest(unittest.TestCase):
             self.assertEqual(other.read_text(), 'original other')
             self.assertFalse((root / 'backup').exists())
 
-    def test_legacy_rollback_records_still_readable(self):
+    def test_b3_01_legacy_rollback_without_receipt_is_manual_review_only(self):
         for version in [1, 2]:
             with self.subTest(version=version), tempfile.TemporaryDirectory(prefix='gateway-legacy-') as tmp:
-                root = Path(tmp); path = root / 'config'; path.write_text('original'); path.chmod(0o640)
+                root = Path(tmp)
+                path = Path.home() / '.codex/config.toml'
+                path.parent.mkdir(exist_ok=True)
+                path.write_text('original'); path.chmod(0o640)
                 before, body = m.state(path)
-                backup = root / 'backup'; backup.mkdir(); (backup / '0.original').write_bytes(body)
+                backup = root / 'backup'; backup.mkdir(mode=0o700); backup.chmod(0o700); (backup / '0.original').write_bytes(body)
                 path.write_text('installed'); path.chmod(0o600)
                 record = dict(path=str(path), before=before, after_sha256=m.digest(b'installed'), backup='0.original')
                 (backup / 'rollback.json').write_text(json.dumps(dict(version=version, files=[record])))
                 result = subprocess.run([sys.executable, '-I', str(SCRIPT), '--rollback', '--backup', str(backup)], capture_output=True, text=True, timeout=10)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(path.read_bytes(), body)
-                self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('legacy backups require manual review', result.stderr)
+                self.assertEqual(path.read_bytes(), b'installed')
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     def test_toml_preserves_auth_plugin_and_comments(self):
         text = '# retain comment\n[plugins."sample@local"]\nenabled = true\n[mcp_servers.old]\ncommand = "original"\nenv = { AUTH = "synthetic" }\n'

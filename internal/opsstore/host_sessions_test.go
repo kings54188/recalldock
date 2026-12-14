@@ -308,6 +308,13 @@ func TestWriterSchemaMigrationKeepsOldReadonlyHistoryUnknown(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".recalldock", "ops-root.json"), marker, 0600); err != nil {
 		t.Fatal(err)
 	}
+	// Seed private permissions without performing the writer migration.
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(dir, "operations.db"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	old, err := Open(dir, false)
 	if err != nil {
 		t.Fatal(err)

@@ -177,10 +177,55 @@ def locks(paths):
                 os.close(directory)
 
 
-def rollback_locked(backup):
-    record = json.loads((backup / 'rollback.json').read_text())
-    if record.get('version') not in (1,2):
-        raise ValueError('unsupported rollback format')
+def rollback_receipt(backup):
+    # Plans may select arbitrary absolute paths, including custom install roots.
+    # Anchor the exact approved record outside the supplied backup tree.
+    receipt = Path.home().resolve() / '.local/state/recalldock/rollback-receipts' / digest(os.fsencode(backup))
+    validate_parent(receipt)
+    if receipt.is_relative_to(backup):
+        raise ValueError('backup overlaps rollback receipts')
+    return receipt
+
+
+def read_backup(path):
+    validate_parent(path)
+    if path.is_symlink():
+        raise ValueError('unsafe rollback backup symlink')
+    with open(path, 'rb', opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as f:
+        info = os.fstat(f.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError('unsafe rollback backup file')
+        return f.read()
+
+
+def rollback_preflight(backup):
+    raw = read_backup(backup / 'rollback.json')
+    record = json.loads(raw)
+    receipt = rollback_receipt(backup)
+    if backup.is_symlink() or not backup.is_dir():
+        raise ValueError('rollback backup must be a real directory')
+    backup_info = backup.lstat()
+    if backup_info.st_uid != os.geteuid() or backup_info.st_mode & 0o077:
+        raise ValueError('rollback backup directory must be private and owned by the current user')
+    if not receipt.exists() and not receipt.is_symlink():
+        raise ValueError('rollback refused: no apply-time receipt; legacy backups require manual review')
+    receipt_info = receipt.lstat()
+    if not stat.S_ISREG(receipt_info.st_mode) or stat.S_IMODE(receipt_info.st_mode) != 0o600 or receipt_info.st_uid != os.geteuid():
+        raise ValueError('rollback receipt is missing or unsafe; automatic rollback refused')
+    if read_backup(receipt) != digest(raw).encode():
+        raise ValueError('rollback refused: record differs from the applied file set')
+    for i, item in enumerate(record['files']):
+        validate_parent(Path(item['path']))
+        if item.get('backup') != f'{i}.original':
+            raise ValueError('unsafe rollback backup reference')
+    return record
+
+
+def rollback_locked(backup, locked_paths=None):
+    record = rollback_preflight(backup)
+    if locked_paths is not None and locked_paths != [Path(item['path']) for item in record['files']]:
+        raise ValueError('rollback targets changed while locking')
+    originals = {}
     # Preflight everything before restoring any file.
     for item in record['files']:
         current, _ = state(Path(item['path']))
@@ -190,7 +235,8 @@ def rollback_locked(backup):
         if not same_state(current, installed) and not same_state(current, item['before']):
             raise ValueError('rollback refused: later changes at ' + item['path'])
         if item['before']['kind'] == 'file':
-            body = (backup / item['backup']).read_bytes()
+            body = read_backup(backup / item['backup'])
+            originals[item['path']] = body
             if digest(body) != item['before']['sha256']:
                 raise ValueError('backup integrity mismatch')
     for item in reversed(record['files']):
@@ -208,10 +254,7 @@ def rollback_locked(backup):
             temp.symlink_to(before['target'])
             os.replace(temp, path)
         else:
-            body = (backup / item['backup']).read_bytes()
-            if digest(body) != before['sha256']:
-                raise ValueError('backup integrity mismatch')
-            atomic_write(path, body, before['mode'])
+            atomic_write(path, originals[item['path']], before['mode'])
     retained=sum(bool(item.get('retain_on_rollback')) for item in record['files'])
     result=dict(ok=True, restored=len(record['files'])-retained)
     if retained:result['retained']=retained
@@ -219,9 +262,10 @@ def rollback_locked(backup):
 
 
 def rollback(backup):
-    record = json.loads((backup / 'rollback.json').read_text())
-    with locks([Path(item['path']) for item in record['files']]):
-        rollback_locked(backup)
+    record = rollback_preflight(backup)
+    paths = [Path(item['path']) for item in record['files']]
+    with locks(paths):
+        rollback_locked(backup, paths)
 
 
 def apply_locked(prepared, backup):
@@ -230,6 +274,8 @@ def apply_locked(prepared, backup):
         current, _ = state(Path(entry['path']))
         if not same_state(current, before):
             raise ValueError('concurrent edit: ' + entry['path'])
+    validate_parent(backup / 'rollback.json')
+    receipt = rollback_receipt(backup)
     backup.mkdir(mode=0o700, exist_ok=False)
     records = []
     for i, (entry, before, body, after) in enumerate(prepared):
@@ -239,8 +285,13 @@ def apply_locked(prepared, backup):
         record=dict(path=entry['path'], before=before, after_sha256=digest(after), after_mode=entry.get('mode', before['mode'] if before['kind'] == 'file' else 0o600), backup=name)
         if entry.get('retain_on_rollback') is True:record['retain_on_rollback']=True
         records.append(record)
-    version=2 if any(item.get('retain_on_rollback') for item in records) else 1
-    atomic_write(backup / 'rollback.json', (json.dumps(dict(version=version, files=records), indent=2) + '\n').encode(), 0o600)
+    raw = (json.dumps(dict(version=3, files=records), indent=2) + '\n').encode()
+    atomic_write(backup / 'rollback.json', raw, 0o600)
+    receipt.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = receipt.parent.lstat()
+    if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise ValueError('rollback receipt directory must be private and owned by the current user')
+    atomic_write(receipt, digest(raw).encode(), 0o600)
     for entry, before, _, after in prepared:
         path = Path(entry['path'])
         current, _ = state(path)

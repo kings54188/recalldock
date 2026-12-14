@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -110,7 +111,25 @@ func (ft *FileTransport) WriteManifest(m *Manifest) error {
 		return err
 	}
 	defer root.Close()
-	return root.WriteFile("manifest.json", data, 0644)
+	if err := rejectUnsafeOutput(root, "manifest.json"); err != nil {
+		return fmt.Errorf("write manifest: %w", err)
+	}
+	tempName, f, err := createSyncTemp(root, "manifest.json", 0644)
+	if err != nil {
+		return fmt.Errorf("create manifest temporary file: %w", err)
+	}
+	defer root.Remove(tempName)
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("write manifest temporary file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("close manifest temporary file: %w", err)
+	}
+	if err := root.Rename(tempName, "manifest.json"); err != nil {
+		return fmt.Errorf("publish manifest: %w", err)
+	}
+	return nil
 }
 
 // WriteChunk writes gzipped chunk data to the chunks/ subdirectory.
@@ -132,12 +151,70 @@ func (ft *FileTransport) WriteChunk(chunkID string, data []byte, _ ChunkEntry) e
 	if err := root.MkdirAll("chunks", 0755); err != nil {
 		return fmt.Errorf("create chunks dir: %w", err)
 	}
-	f, err := root.OpenFile(filepath.Join("chunks", chunkID+".jsonl.gz"), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0666)
+	chunksInfo, err := root.Lstat("chunks")
 	if err != nil {
+		return fmt.Errorf("inspect chunks dir: %w", err)
+	}
+	if !chunksInfo.IsDir() {
+		return fmt.Errorf("create chunks dir: refusing non-directory chunks entry")
+	}
+	chunksRoot, err := root.OpenRoot("chunks")
+	if err != nil {
+		return fmt.Errorf("open chunks dir: %w", err)
+	}
+	defer chunksRoot.Close()
+	name := chunkID + ".jsonl.gz"
+	if err := rejectUnsafeOutput(chunksRoot, name); err != nil {
+		return fmt.Errorf("write chunk: %w", err)
+	}
+	tempName, f, err := createSyncTemp(chunksRoot, name, 0666)
+	if err != nil {
+		return fmt.Errorf("create chunk temporary file: %w", err)
+	}
+	defer chunksRoot.Remove(tempName)
+	writeErr := writeGzipFile(f, data)
+	closeErr := f.Close()
+	if writeErr != nil {
+		return fmt.Errorf("write chunk temporary file: %w", writeErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close chunk temporary file: %w", closeErr)
+	}
+	if err := chunksRoot.Link(tempName, name); err != nil {
+		return fmt.Errorf("publish chunk without replacing existing file: %w", err)
+	}
+	return nil
+}
+
+// rejectUnsafeOutput checks the final directory entry without following it.
+// A missing entry is safe because publication uses a same-directory atomic op.
+func rejectUnsafeOutput(root *os.Root, name string) error {
+	info, err := root.Lstat(name)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
 		return err
 	}
-	defer f.Close()
-	return writeGzipFile(f, data)
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("refusing non-regular output %q", name)
+	}
+	return nil
+}
+
+// createSyncTemp creates a uniquely named temporary file beside the output.
+func createSyncTemp(root *os.Root, target string, perm os.FileMode) (string, *os.File, error) {
+	for range 8 {
+		name := "." + filepath.Base(target) + "." + rand.Text() + ".tmp"
+		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+		if err == nil {
+			return name, f, nil
+		}
+		if !os.IsExist(err) {
+			return "", nil, err
+		}
+	}
+	return "", nil, fmt.Errorf("could not allocate temporary output name")
 }
 
 // ReadChunk reads gzipped chunk data from the chunks/ subdirectory.

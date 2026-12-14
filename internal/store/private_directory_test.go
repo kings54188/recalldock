@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestNewStoreCreatesPrivateDirectoryWithoutChmodExisting(t *testing.T) {
+func TestNewStoreCreatesAndTightensPrivateDirectory(t *testing.T) {
 	cfg := mustDefaultConfig(t)
 	cfg.DataDir = filepath.Join(t.TempDir(), "private-data")
 	s, err := New(cfg)
@@ -33,7 +33,7 @@ func TestNewStoreCreatesPrivateDirectoryWithoutChmodExisting(t *testing.T) {
 	}
 	s.Close()
 	info, err = os.Stat(existing)
-	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0755) {
-		t.Fatal("silently changed operator-owned existing permissions")
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0700) {
+		t.Fatal("existing data directory still accessible by others")
 	}
 }

@@ -121,6 +121,17 @@ func (s *Store) SearchDetailed(query string, opts SearchOptions) (*SearchRespons
 		// Operator-shaped text must not pull unrelated descendants through a node term.
 		strategy = SearchStrategyFlat
 	}
+	positiveQuery := query
+	var negativeClauses []string
+	if !opts.RawFTS {
+		if positiveClauses, negatives, ok := splitDefaultSearchClauses(query); ok {
+			positiveQuery = strings.Join(positiveClauses, " OR ")
+			negativeClauses = negatives
+		} else {
+			// Keep malformed expressions on the flat path without dropping any tokens.
+			strategy = SearchStrategyFlat
+		}
+	}
 	detail, rootPath := opts.Detail, opts.RootPath
 	legacyRequest := strings.TrimSpace(opts.Strategy) == "" && strings.TrimSpace(opts.Detail) == "" &&
 		opts.TokenBudget == 0 && rootPath == "" && opts.MaxDepth == 0 && !opts.Trace && !opts.IncludeStale
@@ -175,15 +186,12 @@ func (s *Store) SearchDetailed(query string, opts SearchOptions) (*SearchRespons
 		response.FallbackReason = "raw_fts_flat_only"
 	}
 	if !opts.RawFTS {
-		termSource := query
-		if pos, _, hasNOT := splitExplicitNOTClauses(query); hasNOT {
-			termSource = pos
-		}
+		termSource := positiveQuery
 		response.QueryTerms, response.IgnoredTerms = literalQueryTerms(termSource)
 		response.QueryGroups = literalQueryGroups(termSource)
 	}
 	trace := make([]SearchTraceEntry, 0, len(flatResults)+8)
-	for _, candidate := range fuseSearchCandidates(query, flatResults, nil, nil) {
+	for _, candidate := range fuseSearchCandidates(positiveQuery, flatResults, nil, nil) {
 		trace = append(trace, SearchTraceEntry{
 			Stage: "flat_recall", CandidateID: candidate.result.ID, Path: candidate.result.MemoryPath,
 			Score: candidate.score, ScoreSource: candidate.result.ScoreSource, Reason: "fts_match",
@@ -193,13 +201,13 @@ func (s *Store) SearchDetailed(query string, opts SearchOptions) (*SearchRespons
 	var hierarchyResults []SearchResult
 	var candidates []fusedSearchCandidate
 	if strategy == SearchStrategyFlat {
-		candidates = fuseSearchCandidates(query, flatResults, nil, nil)
+		candidates = fuseSearchCandidates(positiveQuery, flatResults, nil, nil)
 	} else {
 		maxDepth := opts.MaxDepth
 		if maxDepth == 0 {
 			maxDepth = defaultSearchMaxDepth
 		}
-		nodes, nodeTrace, nodeErr := s.findHierarchyNodes(query, opts, maxDepth, defaultSearchTimeBudget)
+		nodes, nodeTrace, nodeErr := s.findHierarchyNodes(positiveQuery, opts, maxDepth, defaultSearchTimeBudget)
 		if nodeErr != nil {
 			return nil, nodeErr
 		}
@@ -208,7 +216,7 @@ func (s *Store) SearchDetailed(query string, opts SearchOptions) (*SearchRespons
 			response.StrategyUsed = SearchStrategyFlat
 			response.FallbackReason = "no_matching_hierarchy"
 			trace = append(trace, SearchTraceEntry{Stage: "strategy", Reason: response.FallbackReason})
-			candidates = fuseSearchCandidates(query, flatResults, nil, nil)
+			candidates = fuseSearchCandidates(positiveQuery, flatResults, nil, nil)
 		} else {
 			var hierarchyScores map[int64]float64
 			var hierarchyTrace []SearchTraceEntry
@@ -219,10 +227,10 @@ func (s *Store) SearchDetailed(query string, opts SearchOptions) (*SearchRespons
 			}
 			hierarchyResults = filterSearchOptions(hierarchyResults, filterOpts)
 			if !opts.RawFTS {
-				if _, negClauses, hasNOT := splitExplicitNOTClauses(query); hasNOT {
+				if len(negativeClauses) > 0 {
 					filtered := hierarchyResults[:0]
 					for _, result := range hierarchyResults {
-						if !matchesAnyExcludedClause(result.Observation, negClauses) {
+						if !matchesAnyExcludedClause(result.Observation, negativeClauses) {
 							filtered = append(filtered, result)
 						}
 					}
@@ -230,14 +238,14 @@ func (s *Store) SearchDetailed(query string, opts SearchOptions) (*SearchRespons
 				}
 			}
 			if opts.MatchMode != "any" {
-				if clauses, hasOR := splitExplicitORClauses(query); hasOR && !opts.RawFTS {
+				if clauses, hasOR := splitExplicitORClauses(positiveQuery); hasOR && !opts.RawFTS {
 					hierarchyResults = filterAnyClauseTerms(hierarchyResults, clauses)
 				} else {
 					hierarchyResults = filterAllQueryTerms(hierarchyResults, response.QueryTerms)
 				}
 			}
 			trace = append(trace, hierarchyTrace...)
-			candidates = fuseSearchCandidates(query, flatResults, hierarchyResults, hierarchyScores)
+			candidates = fuseSearchCandidates(positiveQuery, flatResults, hierarchyResults, hierarchyScores)
 		}
 	}
 

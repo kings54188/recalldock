@@ -18,6 +18,7 @@ import (
 
 	_ "modernc.org/sqlite"
 	"recalldock.local/recalldock/internal/filelock"
+	"recalldock.local/recalldock/internal/privatefs"
 	"recalldock.local/recalldock/internal/worklog"
 )
 
@@ -86,6 +87,15 @@ func OpenWithBusyTimeout(dir string, write bool, busyTimeout time.Duration) (*St
 			return nil, err
 		}
 	}
+	if !write {
+		if _, err := os.Lstat(filepath.Join(dir, "operations.db")); err != nil {
+			return nil, err
+		}
+	}
+	dir, err := privatefs.DataDir(dir, write)
+	if err != nil {
+		return nil, fmt.Errorf("operations database: %w", err)
+	}
 	path := filepath.Join(dir, "operations.db")
 	lockPath := filepath.Join(dir, ".operations.init.lock")
 	var initLock *filelock.Lock
@@ -97,6 +107,9 @@ func OpenWithBusyTimeout(dir string, write bool, busyTimeout time.Duration) (*St
 	}
 	defer releaseInitLock()
 
+	if err := privatefs.SQLiteFiles(path, write); err != nil {
+		return nil, fmt.Errorf("operations database: %w", err)
+	}
 	info, err := os.Lstat(path)
 	if write && (errors.Is(err, os.ErrNotExist) || (err == nil && info.Mode().IsRegular() && info.Size() == 0)) {
 		initLock, err = acquireOpsInitLock(lockPath, deadline)
@@ -150,6 +163,9 @@ func OpenWithBusyTimeout(dir string, write bool, busyTimeout time.Duration) (*St
 	if err != nil {
 		return nil, err
 	}
+	if err := privatefs.SQLiteFiles(path, write); err != nil {
+		return nil, fmt.Errorf("operations database: %w", err)
+	}
 	if tables > 0 && metadata == 0 {
 		return nil, errors.New("not an operations database; refusing to modify another store")
 	}
@@ -166,6 +182,9 @@ func OpenWithBusyTimeout(dir string, write bool, busyTimeout time.Duration) (*St
 			return nil, err
 		}
 		if ready {
+			if err := privatefs.SQLiteFiles(path, true); err != nil {
+				return nil, fmt.Errorf("operations database: %w", err)
+			}
 			ok = true
 			return s, nil
 		}
@@ -196,6 +215,9 @@ func OpenWithBusyTimeout(dir string, write bool, busyTimeout time.Duration) (*St
 				return nil, err
 			}
 			if ready {
+				if err := privatefs.SQLiteFiles(path, true); err != nil {
+					return nil, fmt.Errorf("operations database: %w", err)
+				}
 				ok = true
 				return s, nil
 			}
@@ -207,6 +229,9 @@ func OpenWithBusyTimeout(dir string, write bool, busyTimeout time.Duration) (*St
 		return execErr
 	}); err != nil {
 		return nil, err
+	}
+	if err := privatefs.SQLiteFiles(path, true); err != nil {
+		return nil, fmt.Errorf("operations database: %w", err)
 	}
 	if err := retrySQLiteBusy(deadline, func() error {
 		tx, beginErr := db.Begin()
@@ -232,6 +257,9 @@ func OpenWithBusyTimeout(dir string, write bool, busyTimeout time.Duration) (*St
 	}
 	if err := retrySQLiteBusy(deadline, s.verify); err != nil {
 		return nil, err
+	}
+	if err := privatefs.SQLiteFiles(path, true); err != nil {
+		return nil, fmt.Errorf("operations database: %w", err)
 	}
 	ok = true
 	return s, nil

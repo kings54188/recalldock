@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,6 +20,32 @@ spec.loader.exec_module(i)
 
 
 class InstallerTest(unittest.TestCase):
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.enterContext(mock.patch.dict(os.environ, HOME=home.name))
+
+    def test_b3_01_rollback_rejects_unmanaged_launcher(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            home = base / 'home'
+            home.mkdir()
+            backup = base / 'backup'
+            command = [sys.executable, '-I', '-B', str(SCRIPT)]
+            install = command + ['--release', str(self.release(base)), '--home', str(home)]
+            plan = json.loads(subprocess.check_output(install))
+            subprocess.check_output(install + ['--apply', '--expected-sha256', plan['plan_sha256'], '--backup', str(backup)])
+            launcher = home / '.local/bin/recalldock'
+            other = launcher.with_name('unmanaged')
+            shutil.copy2(launcher, other)
+            manifest = backup / 'rollback.json'
+            record = json.loads(manifest.read_bytes())
+            record['files'][0]['path'] = str(other)
+            manifest.write_text(json.dumps(record))
+            result = subprocess.run(command + ['--rollback', '--backup', str(backup)], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(other.read_bytes(), launcher.read_bytes())
+
     def test_codex_managed_tools_get_native_approval_without_resetting_operator_policy(self):
         for policy in [None, 'prompt', 'writes']:
             with self.subTest(policy=policy), tempfile.TemporaryDirectory(prefix='recalldock-codex-native-policy-') as tmp:

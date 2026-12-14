@@ -4,6 +4,17 @@
 
 版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
 
+## 0.4.3 — 2026-12-14（层级 NOT/OR 与 NFKC 检索、SQLite/同步链接与权限硬化、回滚回执校验与三宿主快照过滤）
+
+- **fix(sync)** FileTransport 对 `manifest.json` 和 `chunks/<id>.jsonl.gz` 写入前用 Lstat 拒绝符号链接及非普通文件，并通过同目录临时文件和 `os.Root` 原子发布，避免跟随同步根内预置链接覆盖其他文件；chunk 原子 create-only，已存在对象不会被替换。同步根自身为符号链接时仍兼容。
+- **fix(workcapture)** 三宿主 Codex、Claude Code 与 Antigravity 定位器复用 DSH 的泛用祖先目录过滤，避免 `$HOME`、`/tmp` 等共享目录会话污染具体子目录快照；保留具体祖先会话匹配。
+- **fix(docs)** 同步双语 README、`docs/INSTALLATION.md`、`docs/WINDOWS.md` 与源码宿主插件 manifest 版本声明至当前公开版本 `0.4.3`。
+- **fix(store/search)** 默认检索的层级策略保留显式 NOT/OR 语义，OR/NOT 组合按正向子句选择层级节点并过滤观察，候选融合按正向查询计算 topic_key 精确分和词项覆盖率。遇到开头、结尾或连续出现的独立大写 NOT/OR 时，统一保留原查询并回退到 flat 检索，避免额外召回层级结果。
+- **fix(store/search)** CJK 检索写入索引时使用与查询侧一致的 NFKC 归一化，并将索引标记升级到 `cjk_bm25_v3`，使已有库在同步时重建投影。
+- **fix(install)** `gateway-migrate.py` 与 `install-local.py` 回滚前核对应用时保存的独立摘要和全部备份文件，拒绝越界目标、路径穿越与链接。旧版无独立回执的备份拒绝自动回滚，需人工核验恢复。
+- **fix(store/sqlite)** 两库打开前拒绝数据库、WAL 和 SHM 符号链接。数据目录软链仍可指向当前用户的私有目录。
+- **fix(store/permissions)** Unix 写入打开时将当前用户可安全修正的宽权限数据目录及数据库、WAL、SHM 分别收紧到 `0700` 和 `0600`。只读诊断遇到不安全权限时报告错误，保留原权限。
+
 ## 0.4.2 — 2026-12-13（日韩文 CJK 检索、默认 NOT/字面符、快照边界、并发建库与 `ai-flow`/CLI 修复）
 
 - **feat(store/search)** 将日文平假名（Hiragana）、片假名（Katakana，含长音符 `ー`/`ｰ` 与叠字符 `々`）及韩文谚文（Hangul）纳入 CJK 检索快路径、索引分词、单字符受限兜底、词项覆盖率与拼写建议边界，修复连续日文假名与韩文谚文词内子串（2+ 字及单字）检索归零问题（B2-08）。同时将 `store_metadata` 中的 CJK 索引版本标记由 `cjk_bm25_v1` 升级为 `cjk_bm25_v2`，已有数据库在首次写检索路径自动执行一次性投影重建，无需手工迁移，只读预览（`SearchPreview`）继续保持零持久化副作用。

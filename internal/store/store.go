@@ -26,6 +26,7 @@ import (
 	"unicode/utf8"
 
 	sqlite "modernc.org/sqlite"
+	"recalldock.local/recalldock/internal/privatefs"
 	"recalldock.local/recalldock/internal/timeutil"
 )
 
@@ -1109,22 +1110,25 @@ func New(cfg Config) (*Store, error) {
 		return nil, fmt.Errorf("recalldock: data directory must be an absolute path, got %q — set RECALLDOCK_DATA_DIR or ensure your home directory is resolvable", cfg.DataDir)
 	}
 	if cfg.RequireExisting {
-		info, err := os.Stat(filepath.Join(cfg.DataDir, "recalldock.db"))
-		if errors.Is(err, os.ErrNotExist) || err == nil && info.Size() == 0 {
+		info, err := os.Lstat(filepath.Join(cfg.DataDir, "recalldock.db"))
+		if errors.Is(err, os.ErrNotExist) || err == nil && info.Mode().IsRegular() && info.Size() == 0 {
 			return nil, ErrStoreNotInitialized
 		}
 		if err != nil {
 			return nil, err
 		}
-		if !info.Mode().IsRegular() {
-			return nil, errors.New("selected database must be a regular file")
-		}
 	} else if err := os.MkdirAll(cfg.DataDir, 0700); err != nil {
 		return nil, fmt.Errorf("recalldock: create data dir: %w", err)
 	}
-	cfg.DataDir = canonicalDataDir(cfg.DataDir)
-
+	dir, err := privatefs.DataDir(cfg.DataDir, true)
+	if err != nil {
+		return nil, fmt.Errorf("recalldock: %w", err)
+	}
+	cfg.DataDir = normalizePath(dir)
 	dbPath := filepath.Join(cfg.DataDir, "recalldock.db")
+	if err := privatefs.SQLiteFiles(dbPath, true); err != nil {
+		return nil, fmt.Errorf("recalldock: %w", err)
+	}
 	// _txlock=immediate matches internal/opsstore so both databases open
 	// transactions the same way: a DEFERRED transaction that reads before it
 	// writes must upgrade to a write lock, and SQLite does not retry that
@@ -1166,7 +1170,6 @@ func New(cfg Config) (*Store, error) {
 			return nil, fmt.Errorf("recalldock: pragma %q: %w", p, err)
 		}
 	}
-
 	s := &Store{db: db, cfg: cfg, hooks: defaultStoreHooks()}
 	if err := s.migrate(); err != nil {
 		return nil, fmt.Errorf("recalldock: migration: %w", err)
@@ -1178,6 +1181,10 @@ func New(cfg Config) (*Store, error) {
 		return nil, fmt.Errorf("recalldock: repair enrolled sync journal: %w", err)
 	}
 
+	// The first migration can create both WAL sidecars.
+	if err := privatefs.SQLiteFiles(dbPath, true); err != nil {
+		return nil, fmt.Errorf("recalldock: %w", err)
+	}
 	initialized = true
 	return s, nil
 }
@@ -9305,6 +9312,40 @@ func splitExplicitNOTClauses(query string) (string, []string, bool) {
 	return clauses[0], clauses[1:], true
 }
 
+// splitDefaultSearchClauses separates default-mode OR alternatives and NOT
+// exclusions. OR starts a new positive alternative, including when it follows
+// a NOT clause, so both "A OR B NOT C" and "A NOT C OR B" preserve A and B
+// while excluding C. Plain queries pass through unchanged. An empty clause
+// invalidates the whole split so callers can use the original flat query.
+func splitDefaultSearchClauses(query string) ([]string, []string, bool) {
+	fields := strings.Fields(query)
+	var positive, negative []string
+	start := 0
+	negated := false
+	for i := 0; i <= len(fields); i++ {
+		if i < len(fields) && fields[i] != "OR" && fields[i] != "NOT" {
+			continue
+		}
+		if i == start {
+			return nil, nil, false
+		}
+		if start == 0 && i == len(fields) {
+			return []string{query}, nil, true
+		}
+		clause := strings.Join(fields[start:i], " ")
+		if negated {
+			negative = append(negative, clause)
+		} else {
+			positive = append(positive, clause)
+		}
+		if i < len(fields) {
+			negated = fields[i] == "NOT"
+			start = i + 1
+		}
+	}
+	return positive, negative, true
+}
+
 func sanitizeFTSPositiveClause(clause, matchMode string) string {
 	if matchMode == "any" {
 		return sanitizeFTSCandidates(clause)
@@ -9393,7 +9434,7 @@ func hasFTSSyntax(query string) bool {
 	for _, token := range strings.FieldsFunc(query, func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 	}) {
-		if token == "NEAR" || token == "NOT" {
+		if token == "NEAR" {
 			return true
 		}
 	}

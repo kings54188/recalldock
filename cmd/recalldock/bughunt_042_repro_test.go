@@ -550,7 +550,6 @@ func TestB2_09_CLIHelpErrorConsistencyAndInstallationDocVersion(t *testing.T) {
 
 	t.Run("installation_doc_not_stuck_on_0_3_27", func(t *testing.T) {
 		repoRoot := repoRootFromCaller(t)
-		baseline := readManifestBaselineVersion(t)
 		raw, err := os.ReadFile(filepath.Join(repoRoot, "docs", "INSTALLATION.md"))
 		if err != nil {
 			t.Fatalf("read docs/INSTALLATION.md: %v", err)
@@ -559,8 +558,25 @@ func TestB2_09_CLIHelpErrorConsistencyAndInstallationDocVersion(t *testing.T) {
 		if strings.Contains(doc, "0.3.27") {
 			t.Fatalf("docs/INSTALLATION.md still contains stale version 0.3.27")
 		}
-		if !strings.Contains(doc, baseline) {
-			t.Fatalf("docs/INSTALLATION.md does not reference current baseline version %s", baseline)
+		changelogRaw, err := os.ReadFile(filepath.Join(repoRoot, "CHANGELOG.md"))
+		if err != nil {
+			t.Fatalf("read CHANGELOG.md: %v", err)
+		}
+		currentVersion := ""
+		for _, line := range strings.Split(string(changelogRaw), "\n") {
+			if strings.HasPrefix(line, "## ") {
+				fields := strings.Fields(strings.TrimPrefix(line, "## "))
+				if len(fields) > 0 {
+					currentVersion = fields[0]
+				}
+				break
+			}
+		}
+		if currentVersion == "" {
+			t.Fatal("failed to parse latest version from CHANGELOG.md")
+		}
+		if !strings.Contains(doc, currentVersion) {
+			t.Fatalf("docs/INSTALLATION.md does not reference the current version %s from CHANGELOG.md", currentVersion)
 		}
 	})
 }
