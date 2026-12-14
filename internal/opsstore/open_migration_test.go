@@ -430,7 +430,8 @@ func TestCanonicalRootAndReadMarkerBoundaries(t *testing.T) {
 	if _, _, err := canonicalRoot(missing); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected os.ErrNotExist for missing root, got %v", err)
 	}
-	if _, _, err := canonicalRoot(string(os.PathSeparator) + strings.Repeat("a", 1025)); !errors.Is(err, ErrIdentity) {
+	overlongRoot := filepath.Join(filepath.VolumeName(os.TempDir())+string(os.PathSeparator), strings.Repeat("a", 1025))
+	if _, _, err := canonicalRoot(overlongRoot); !errors.Is(err, ErrIdentity) {
 		t.Fatalf("expected ErrIdentity for overlong root, got %v", err)
 	}
 
