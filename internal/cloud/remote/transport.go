@@ -52,7 +52,7 @@ func (e *HTTPStatusError) IsRepairable() bool {
 	return e.IsRepairableMigrationFailure()
 }
 
-func newHTTPStatusError(operation string, statusCode int, body []byte) error {
+func newHTTPStatusError(operation string, statusCode int, body []byte, secrets ...string) error {
 	errorClass := ""
 	errorCode := ""
 	message := strings.TrimSpace(string(body))
@@ -68,13 +68,25 @@ func newHTTPStatusError(operation string, statusCode int, body []byte) error {
 			message = msg
 		}
 	}
-	return &HTTPStatusError{
+	return redactStatusError(&HTTPStatusError{
 		Operation:  operation,
 		StatusCode: statusCode,
 		ErrorClass: errorClass,
 		ErrorCode:  errorCode,
 		Body:       message,
+	}, secrets)
+}
+
+func redactStatusError(status *HTTPStatusError, secrets []string) *HTTPStatusError {
+	for _, secret := range secrets {
+		if secret == "" {
+			continue
+		}
+		status.Body = strings.ReplaceAll(status.Body, secret, "[REDACTED]")
+		status.ErrorClass = strings.ReplaceAll(status.ErrorClass, secret, "[REDACTED]")
+		status.ErrorCode = strings.ReplaceAll(status.ErrorCode, secret, "[REDACTED]")
 	}
+	return status
 }
 
 func NewRemoteTransport(baseURL, token, project string) (*RemoteTransport, error) {
@@ -165,7 +177,7 @@ func (rt *RemoteTransport) ReadManifest() (*engramsync.Manifest, error) {
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return nil, newHTTPStatusError("fetch manifest", resp.StatusCode, body)
+		return nil, newHTTPStatusError("fetch manifest", resp.StatusCode, body, rt.token)
 	}
 
 	var m engramsync.Manifest
@@ -217,7 +229,7 @@ func (rt *RemoteTransport) WriteChunk(chunkID string, data []byte, entry engrams
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return newHTTPStatusError(fmt.Sprintf("push chunk %s", chunkID), resp.StatusCode, body)
+		return newHTTPStatusError(fmt.Sprintf("push chunk %s", chunkID), resp.StatusCode, body, rt.token)
 	}
 	return nil
 }
@@ -242,7 +254,7 @@ func (rt *RemoteTransport) ReadChunk(chunkID string) ([]byte, error) {
 	}
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return nil, newHTTPStatusError(fmt.Sprintf("pull chunk %s", chunkID), resp.StatusCode, body)
+		return nil, newHTTPStatusError(fmt.Sprintf("pull chunk %s", chunkID), resp.StatusCode, body, rt.token)
 	}
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -347,7 +359,7 @@ func (mt *MutationTransport) PushMutations(entries []MutationEntry) ([]int64, er
 
 	if resp.StatusCode != http.StatusOK {
 		respBody, _ := io.ReadAll(resp.Body)
-		statusErr := newMutationHTTPStatusError("mutation push", resp.StatusCode, respBody)
+		statusErr := newMutationHTTPStatusError("mutation push", resp.StatusCode, respBody, mt.token)
 		return nil, statusErr
 	}
 
@@ -378,7 +390,7 @@ func (mt *MutationTransport) PullMutations(sinceSeq int64, limit int) (*PullMuta
 
 	if resp.StatusCode != http.StatusOK {
 		respBody, _ := io.ReadAll(resp.Body)
-		statusErr := newMutationHTTPStatusError("mutation pull", resp.StatusCode, respBody)
+		statusErr := newMutationHTTPStatusError("mutation pull", resp.StatusCode, respBody, mt.token)
 		return nil, statusErr
 	}
 
@@ -391,7 +403,7 @@ func (mt *MutationTransport) PullMutations(sinceSeq int64, limit int) (*PullMuta
 
 // newMutationHTTPStatusError creates an HTTPStatusError for mutation transport operations.
 // REQ-214: 404 → ErrorCode="server_unsupported".
-func newMutationHTTPStatusError(operation string, statusCode int, body []byte) error {
+func newMutationHTTPStatusError(operation string, statusCode int, body []byte, secrets ...string) error {
 	// Try to parse standard error envelope first.
 	var payload struct {
 		ErrorClass string `json:"error_class"`
@@ -412,11 +424,11 @@ func newMutationHTTPStatusError(operation string, statusCode int, body []byte) e
 		log.Printf("[autosync] cloud mutation endpoint returned 404 (server_unsupported); deploy the new server first before enabling RECALLDOCK_CLOUD_AUTOSYNC=1")
 	}
 
-	return &HTTPStatusError{
+	return redactStatusError(&HTTPStatusError{
 		Operation:  operation,
 		StatusCode: statusCode,
 		ErrorClass: strings.TrimSpace(payload.ErrorClass),
 		ErrorCode:  errorCode,
 		Body:       message,
-	}
+	}, secrets)
 }

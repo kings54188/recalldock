@@ -36,6 +36,8 @@ gate-fast:
 	test "$$count" -eq 3 || { echo "expected exactly 3 selective-memory SKILL.md files, got $$count"; exit 1; }
 	@echo "==> export tests"
 	@python3 -I -B tools/test_export_public.py
+	@echo "==> synthetic guard canary"
+	@python3 -I -B tools/guardcanary.py
 	@echo "==> private AI flow tests"
 	@if test -f tools/test_ai_flow.py; then \
 		python3 -I -B tools/test_ai_flow.py; \

@@ -64,7 +64,7 @@ func (p *Pool) reclaimIdleLeasesLocked() ([]*lease, error) {
 		}
 		l.mu.Unlock()
 		if drop {
-			delete(p.leases, token)
+			p.removeLeaseLocked(token)
 			p.retiring[l] = struct{}{}
 			closing = append(closing, l)
 		}

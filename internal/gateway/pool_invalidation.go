@@ -13,7 +13,7 @@ func (p *Pool) invalidateServerLocked(serverID string) ([]*lease, []*pendingConn
 	for token, l := range p.leases {
 		if l.server == serverID {
 			closing = append(closing, l)
-			delete(p.leases, token)
+			p.removeLeaseLocked(token)
 			// Same ordering rule as Release: mark released before the token stops
 			// resolving, so a concurrent Call cannot publish a token that is already
 			// gone from the pool.

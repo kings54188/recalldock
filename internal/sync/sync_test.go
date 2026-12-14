@@ -1800,13 +1800,18 @@ func TestLocalImportOrdersExplicitMutationsAndDirectArraysSafely(t *testing.T) {
 func TestLocalImportRecoversLegacyChunkWithMissingSessionStub(t *testing.T) {
 	s := newTestStore(t)
 	syncDir := t.TempDir()
-	chunkID := "aaf7a13f"
 	project := "proj-a"
-	writeManifestFile(t, syncDir, &Manifest{Version: 1, Chunks: []ChunkEntry{{ID: chunkID, CreatedAt: "2025-01-01T00:00:00Z"}}})
-	writeLocalChunkFile(t, syncDir, chunkID, ChunkData{
+	chunk := ChunkData{
 		Observations: []store.Observation{{SyncID: "obs-missing-session", SessionID: "does-not-exist", Type: "note", Title: "missing", Content: "missing dependency", Project: &project, Scope: "project", CreatedAt: "2025-01-01 00:00:00", UpdatedAt: "2025-01-01 00:00:00"}},
 		Prompts:      []store.Prompt{{SyncID: "prompt-missing-session", SessionID: "does-not-exist", Content: "prompt should be preserved", Project: project, CreatedAt: "2025-01-01 00:00:01"}},
-	})
+	}
+	chunkJSON, err := json.Marshal(chunk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunkID := chunkcodec.ChunkID(chunkJSON)
+	writeManifestFile(t, syncDir, &Manifest{Version: 1, Chunks: []ChunkEntry{{ID: chunkID, CreatedAt: "2025-01-01T00:00:00Z"}}})
+	writeLocalChunkFile(t, syncDir, chunkID, chunk)
 
 	res, err := New(s, syncDir).Import()
 	if err != nil {

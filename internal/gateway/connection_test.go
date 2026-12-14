@@ -55,6 +55,12 @@ func TestBackendProcess(t *testing.T) {
 		// file. This lets a test hold a connect in flight for exactly as long as
 		// it needs, then let it succeed, without a timing assumption.
 		gate := os.Getenv("RECALLDOCK_GATEWAY_TEST_GATE")
+		if marker := os.Getenv("RECALLDOCK_GATEWAY_TEST_STARTED"); marker != "" {
+			if f, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600); err == nil {
+				_, _ = f.WriteString("started\n")
+				_ = f.Close()
+			}
+		}
 		deadline := time.Now().Add(30 * time.Second)
 		for time.Now().Before(deadline) {
 			if _, err := os.Stat(gate); err == nil {

@@ -60,7 +60,7 @@ func (l *lease) arm(p *Pool) {
 		if idle {
 			l.released = true
 			l.pool = p
-			delete(p.leases, l.token)
+			p.removeLeaseLocked(l.token)
 			p.retiring[l] = struct{}{}
 		}
 		conn := l.conn
@@ -118,37 +118,65 @@ func (p *Pool) acquire(ctx context.Context, serverID, root, session string, serv
 		var retire []*lease
 		var forceClose []*lease
 		// Reuse a live lease for this key, exactly as before.
-		for _, l := range p.leases {
-			if l.server != serverID || l.root != root || l.session != session {
-				continue
+		if indexed := p.leaseByKey[key]; indexed != nil {
+			if indexed.configHash == server.ConfigHash {
+				indexed.mu.Lock()
+				conn := indexed.conn
+				usable := !indexed.released && conn != nil && conn.Alive()
+				if usable {
+					indexed.refs++
+					indexed.mu.Unlock()
+					p.mu.Unlock()
+					return indexed, nil
+				}
+				indexed.released = true
+				indexed.pool = p
+				indexed.mu.Unlock()
+				p.removeLeaseLocked(indexed.token)
+				p.retiring[indexed] = struct{}{}
+				forceClose = append(forceClose, indexed)
+			} else {
+				p.removeLeaseLocked(indexed.token)
+				indexed.mu.Lock()
+				indexed.released = true
+				indexed.pool = p
+				indexed.mu.Unlock()
+				p.retiring[indexed] = struct{}{}
+				retire = append(retire, indexed)
 			}
-			if l.configHash != server.ConfigHash {
-				delete(p.leases, l.token)
+		} else {
+			for _, l := range p.leases {
+				if l.server != serverID || l.root != root || l.session != session {
+					continue
+				}
+				if l.configHash != server.ConfigHash {
+					p.removeLeaseLocked(l.token)
+					l.mu.Lock()
+					l.released = true
+					l.pool = p
+					l.mu.Unlock()
+					p.retiring[l] = struct{}{}
+					retire = append(retire, l)
+					continue
+				}
 				l.mu.Lock()
+				conn := l.conn
+				usable := !l.released && conn != nil && conn.Alive()
+				if usable {
+					l.refs++
+					l.mu.Unlock()
+					p.mu.Unlock()
+					return l, nil
+				}
 				l.released = true
 				l.pool = p
 				l.mu.Unlock()
+				// Do not leave a dead lease addressable by its old token. A dead
+				// backend cannot finish an in-flight tool, so its cleanup is forced.
+				p.removeLeaseLocked(l.token)
 				p.retiring[l] = struct{}{}
-				retire = append(retire, l)
-				continue
+				forceClose = append(forceClose, l)
 			}
-			l.mu.Lock()
-			conn := l.conn
-			usable := !l.released && conn != nil && conn.Alive()
-			if usable {
-				l.refs++
-				l.mu.Unlock()
-				p.mu.Unlock()
-				return l, nil
-			}
-			l.released = true
-			l.pool = p
-			l.mu.Unlock()
-			// Do not leave a dead lease addressable by its old token. A dead
-			// backend cannot finish an in-flight tool, so its cleanup is forced.
-			delete(p.leases, l.token)
-			p.retiring[l] = struct{}{}
-			forceClose = append(forceClose, l)
 		}
 		if len(retire) > 0 || len(forceClose) > 0 {
 			p.mu.Unlock()
@@ -191,7 +219,7 @@ func (p *Pool) acquire(ctx context.Context, serverID, root, session string, serv
 			var abandon *lease
 			if cancelShared && joined.ownerReleased && joined.lease != nil && p.leases[joined.lease.token] == joined.lease {
 				abandon = joined.lease
-				delete(p.leases, abandon.token)
+				p.removeLeaseLocked(abandon.token)
 				abandon.mu.Lock()
 				abandon.released = true
 				abandon.pool = p
@@ -286,6 +314,7 @@ func (p *Pool) acquire(ctx context.Context, serverID, root, session string, serv
 				} else {
 					pending.lease = lease
 					p.leases[lease.token] = lease
+					p.leaseByKey[key] = lease
 				}
 			}
 			close(pending.ready)
@@ -392,7 +421,7 @@ func (p *Pool) discardBrokenLease(l *lease) {
 	p.mu.Lock()
 	current, present := p.leases[l.token]
 	if present && current == l {
-		delete(p.leases, l.token)
+		p.removeLeaseLocked(l.token)
 		l.mu.Lock()
 		l.released = true
 		l.pool = p
@@ -409,7 +438,7 @@ func (p *Pool) Release(token string) error {
 	p.mu.Lock()
 	l, ok := p.leases[token]
 	if ok {
-		delete(p.leases, token)
+		p.removeLeaseLocked(token)
 		// Mark the lease released while still holding p.mu, before the token stops
 		// resolving. Release used to delete first and set the flag afterwards, which
 		// left a window where a concurrent Call saw released==false on a lease the

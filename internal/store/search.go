@@ -71,6 +71,9 @@ func (s *Store) SearchPreview(query string, opts SearchOptions) ([]SearchResult,
 }
 
 func (s *Store) hasNonASCIIObservations() bool {
+	if s.hasNonASCIISeen.Load() {
+		return true
+	}
 	var exists int
 	err := s.db.QueryRow(`
 		SELECT 1 FROM observations
@@ -80,7 +83,13 @@ func (s *Store) hasNonASCIIObservations() bool {
 				OR length(CAST(ifnull(topic_key, '') AS BLOB)) > length(ifnull(topic_key, '')))
 		LIMIT 1
 	`).Scan(&exists)
-	return err == nil && exists == 1
+	if err == nil && exists == 1 {
+		// This cache is intentionally one-way: stale true values only trigger an
+		// extra compatibility pass, while stale false values could miss recall.
+		s.hasNonASCIISeen.Store(true)
+		return true
+	}
+	return false
 }
 
 func (s *Store) search(query string, opts SearchOptions) ([]SearchResult, error) {

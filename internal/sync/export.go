@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -140,32 +141,45 @@ func (sy *Syncer) Export(createdBy string, project string) (*SyncResult, error) 
 		return &SyncResult{IsEmpty: true}, nil
 	}
 
-	// Serialize and compress the chunk
-	chunkJSON, err := jsonMarshalChunk(chunk)
-	if err != nil {
-		return nil, fmt.Errorf("marshal chunk: %w", err)
-	}
-	if err := checkJSONSize(chunkJSON); err != nil {
-		return nil, fmt.Errorf("marshal chunk: %w", err)
-	}
-	if sy.cloudMode {
-		projectName := strings.TrimSpace(project)
-		if projectName == "" {
-			projectName = sy.project
+	var chunkJSON []byte
+	var chunkID string
+	stream, streamed := sy.transport.(streamingChunkTransport)
+	streamed = streamed && !sy.cloudMode
+	if streamed {
+		hash := sha256.New()
+		bounded := &chunkHashLimitWriter{w: hash, hash: io.Discard}
+		if err := writeChunkJSON(bounded, chunk); err != nil {
+			return nil, fmt.Errorf("marshal chunk: %w", err)
 		}
-		projectName, _ = store.NormalizeProject(projectName)
-		chunkJSON, err = chunkcodec.CanonicalizeForProject(chunkJSON, projectName)
+		chunkID = fmt.Sprintf("%x", hash.Sum(nil))[:8]
+	}
+	if !streamed {
+		chunkJSON, err = jsonMarshalChunk(chunk)
 		if err != nil {
-			return nil, fmt.Errorf("canonicalize cloud chunk: %w", err)
+			return nil, fmt.Errorf("marshal chunk: %w", err)
 		}
-	}
+		if err := checkJSONSize(chunkJSON); err != nil {
+			return nil, fmt.Errorf("marshal chunk: %w", err)
+		}
+		if sy.cloudMode {
+			projectName := strings.TrimSpace(project)
+			if projectName == "" {
+				projectName = sy.project
+			}
+			projectName, _ = store.NormalizeProject(projectName)
+			chunkJSON, err = chunkcodec.CanonicalizeForProject(chunkJSON, projectName)
+			if err != nil {
+				return nil, fmt.Errorf("canonicalize cloud chunk: %w", err)
+			}
+		}
 
-	if err := checkJSONSize(chunkJSON); err != nil {
-		return nil, fmt.Errorf("write chunk: %w", err)
-	}
-	// Generate chunk ID from content hash
-	chunkID := chunkcodec.ChunkID(chunkJSON)
+		if err := checkJSONSize(chunkJSON); err != nil {
+			return nil, fmt.Errorf("write chunk: %w", err)
+		}
+		// Generate chunk ID from content hash
+		chunkID = chunkcodec.ChunkID(chunkJSON)
 
+	}
 	// Check if this exact chunk already exists
 	if _, exists := knownChunks[chunkID]; exists {
 		if !locallySyncedChunks[chunkID] {
@@ -192,7 +206,12 @@ func (sy *Syncer) Export(createdBy string, project string) (*SyncResult, error) 
 	}
 
 	// Write chunk via transport
-	if err := sy.transport.WriteChunk(chunkID, chunkJSON, entry); err != nil {
+	if streamed {
+		err = stream.WriteChunkStream(chunkID, func(w io.Writer) error { return writeChunkJSON(w, chunk) }, entry)
+	} else {
+		err = sy.transport.WriteChunk(chunkID, chunkJSON, entry)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("write chunk: %w", err)
 	}
 
@@ -274,16 +293,12 @@ func filterExportedData(chunk *store.ExportData, exported map[string]string) *Ch
 func (sy *Syncer) exportedChunkKeys(m *Manifest) (map[string]string, error) {
 	keys := make(map[string]string)
 	for _, entry := range m.Chunks {
-		raw, err := sy.readChunk(entry.ID)
+		chunk, err := sy.readChunkData(entry.ID)
 		if err != nil {
 			if errors.Is(err, ErrChunkNotFound) {
 				continue
 			}
 			return nil, fmt.Errorf("read chunk %s: %w", entry.ID, err)
-		}
-		var chunk ChunkData
-		if err := json.Unmarshal(raw, &chunk); err != nil {
-			return nil, fmt.Errorf("unmarshal chunk %s: %w", entry.ID, err)
 		}
 		for _, session := range chunk.Sessions {
 			keys[exportedEntityKey(store.SyncEntitySession, session.ID)] = exportedDataKey(session)

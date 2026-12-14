@@ -75,6 +75,30 @@ func TestB301_HierarchicalExplicitNotAndOr(t *testing.T) {
 	}
 }
 
+func TestB301_HierarchicalNotExcludesMemoryPath(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.CreateSession("hierarchy-not-path", "bughunt3", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.AddObservation(AddObservationParams{
+		SessionID: "hierarchy-not-path", Project: "bughunt3", Scope: "project", Type: "decision",
+		MemoryClass: MemoryClassProject, MemoryPath: "project/celestial/quartz",
+		Title: "Celestial archive", Content: "cobalt policy",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := s.SearchDetailed("cobalt NOT quartz", SearchOptions{
+		Project: "bughunt3", Strategy: SearchStrategyHierarchical, Limit: 20, DeferRecallTracking: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Results) != 0 {
+		t.Fatalf("hierarchy NOT must exclude matching memory_path, got %+v", resp.Results)
+	}
+}
+
 func TestB301_DefaultOperatorBoundaries(t *testing.T) {
 	s := newTestStore(t)
 	if err := s.CreateSession("operators", "bughunt3", t.TempDir()); err != nil {

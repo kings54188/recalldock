@@ -1,5 +1,7 @@
 # Managing MCP Servers with RecallDock Gateway
 
+Connecting a host for the first time? Start with [MCP host setup](MCP-SETUP.md) and the [copyable examples](../examples/). This page covers backend registration and management after the host can reach the Gateway.
+
 When using AI coding assistants with multiple MCP servers, loading every backend server's full tool list at startup bloats prompts and mixes execution permissions. RecallDock solves this with an **on-demand MCP Gateway**.
 
 ---

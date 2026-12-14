@@ -65,14 +65,15 @@ func (s *Store) ListDiagnosticSessions(project string) ([]DiagnosticSessionEvide
 	project, _ = NormalizeProject(project)
 	project = strings.TrimSpace(project)
 	query := `SELECT s.id, s.project, ifnull(s.directory, ''), s.id, s.started_at, s.ended_at,
-		(SELECT count(*) FROM observations o WHERE o.session_id = s.id AND o.deleted_at IS NULL)
-		FROM sessions s`
+		count(o.id)
+		FROM sessions s LEFT JOIN observations o ON o.session_id = s.id AND o.deleted_at IS NULL`
 	args := []any{}
 	if project != "" {
 		query += ` WHERE s.project = ?`
 		args = append(args, project)
 	}
-	query += ` ORDER BY s.started_at DESC, s.id ASC`
+	query += ` GROUP BY s.id, s.project, s.directory, s.started_at, s.ended_at
+		ORDER BY s.started_at DESC, s.id ASC`
 
 	rows, err := s.queryItHook(s.db, query, args...)
 	if err != nil {

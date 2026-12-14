@@ -229,12 +229,12 @@ func VerifyOnDemand(ctx context.Context, cont interface {
 		"digests":     digests,
 	})
 	sum := sha256.Sum256(recBody)
-	receiptHash := "sha256:" + hex.EncodeToString(sum[:16])
+	receiptHash := "sha256:" + hex.EncodeToString(sum[:])
 
 	// Advance ACKNOWLEDGED side-effects to VERIFIED with cryptographic receipt ref
 	if cont != nil && scope.Lane != "" {
 		for _, op := range pendingAckOps {
-			_, _ = cont.RecordEvent(scope, continuity.Record{
+			_, err := cont.RecordEvent(scope, continuity.Record{
 				OpID:               op.OpID,
 				AttemptID:          op.AttemptID,
 				Kind:               continuity.KindVerify,
@@ -245,6 +245,15 @@ func VerifyOnDemand(ctx context.Context, cont interface {
 				SemanticGeneration: op.SemanticGeneration,
 				ReasonCode:         "CONTRACT_VERIFIED",
 			}, true)
+			if err != nil {
+				return Receipt{
+					Status:        StatusUnknown,
+					ReasonCode:    "VERIFICATION_PERSISTENCE_FAILED",
+					Message:       "contract checks passed but verification evidence could not be persisted",
+					TargetDigests: digests,
+					VerifiedAtUTC: now,
+				}, fmt.Errorf("persist verification event: %w", err)
+			}
 		}
 	}
 

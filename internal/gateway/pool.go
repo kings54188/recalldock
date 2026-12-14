@@ -32,6 +32,7 @@ type Pool struct {
 	testPendingTransition func(string, *lease)
 	mu                    sync.Mutex
 	leases                map[string]*lease
+	leaseByKey            map[leaseKey]*lease
 	retiring              map[*lease]struct{}
 	// closed is set by Close. It exists because connecting happens outside p.mu
 	// (see acquire): without it, a connect that finishes after Close would insert
@@ -116,6 +117,7 @@ func NewPool(registryPath string, ops *opsstore.Store) *Pool {
 		IdleTTL:          5 * time.Minute,
 		Trust:            "agent",
 		leases:           map[string]*lease{},
+		leaseByKey:       map[leaseKey]*lease{},
 		retiring:         map[*lease]struct{}{},
 		pending:          map[leaseKey]*pendingConnect{},
 		transient:        map[*transientConnect]struct{}{},
@@ -123,6 +125,21 @@ func NewPool(registryPath string, ops *opsstore.Store) *Pool {
 		serverConfigHash: map[string]string{},
 		discoveryLocks:   map[string]*sync.Mutex{},
 	}
+}
+
+// removeLeaseLocked keeps token and identity indexes in sync. The caller must
+// hold p.mu.
+func (p *Pool) removeLeaseLocked(token string) *lease {
+	l := p.leases[token]
+	if l == nil {
+		return nil
+	}
+	delete(p.leases, token)
+	key := leaseKey{server: l.server, root: l.root, session: l.session}
+	if p.leaseByKey[key] == l {
+		delete(p.leaseByKey, key)
+	}
+	return l
 }
 
 func (p *Pool) beginTransient(parent context.Context) (context.Context, *transientConnect, error) {
@@ -180,7 +197,7 @@ func (p *Pool) releasePendingOwner(pending *pendingConnect) {
 	if release {
 		pending.ownerReleased = true
 		if pending.waiters == 0 && p.leases[lease.token] == lease {
-			delete(p.leases, lease.token)
+			p.removeLeaseLocked(lease.token)
 			lease.mu.Lock()
 			lease.released = true
 			lease.pool = p

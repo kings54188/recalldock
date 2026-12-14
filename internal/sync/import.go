@@ -106,7 +106,7 @@ func (sy *Syncer) importEntriesDependencySafe(entries []ChunkEntry, knownChunks 
 
 		for _, entry := range pendingEntries {
 			// Read the chunk via transport
-			chunkJSON, err := sy.readChunk(entry.ID)
+			chunk, err := sy.readChunkData(entry.ID)
 			if err != nil {
 				if errors.Is(err, ErrChunkNotFound) {
 					if mode == importModeCloud {
@@ -118,10 +118,6 @@ func (sy *Syncer) importEntriesDependencySafe(entries []ChunkEntry, knownChunks 
 				return nil, fmt.Errorf("read chunk %s: %w", entry.ID, err)
 			}
 
-			var chunk ChunkData
-			if err := json.Unmarshal(chunkJSON, &chunk); err != nil {
-				return nil, fmt.Errorf("parse chunk %s: %w", entry.ID, err)
-			}
 			if sy.importProject != "" {
 				chunk, err = sy.filterImportProject(chunk)
 				if err != nil {
@@ -182,16 +178,12 @@ func (sy *Syncer) importEntriesDependencySafe(entries []ChunkEntry, knownChunks 
 func (sy *Syncer) sessionProjectsForImport(entries []ChunkEntry) (map[string]string, error) {
 	projects := map[string]string{}
 	for _, entry := range entries {
-		raw, err := sy.readChunk(entry.ID)
+		chunk, err := sy.readChunkData(entry.ID)
 		if errors.Is(err, ErrChunkNotFound) {
 			continue
 		}
 		if err != nil {
 			return nil, err
-		}
-		var chunk ChunkData
-		if err := json.Unmarshal(raw, &chunk); err != nil {
-			return nil, fmt.Errorf("parse chunk %s: %w", entry.ID, err)
 		}
 		for _, mutation := range buildImportMutations(chunk) {
 			if mutation.Entity != store.SyncEntitySession {
@@ -320,7 +312,7 @@ func importDependencyError(chunk ChunkData, err error) error {
 func (sy *Syncer) sessionIDsAvailableInChunks(entries []ChunkEntry, knownChunks map[string]bool) (map[string]struct{}, error) {
 	available := make(map[string]struct{})
 	for _, entry := range entries {
-		chunkJSON, err := sy.readChunk(entry.ID)
+		chunk, err := sy.readChunkData(entry.ID)
 		if err != nil {
 			if errors.Is(err, ErrChunkNotFound) || knownChunks[entry.ID] {
 				continue
@@ -328,13 +320,6 @@ func (sy *Syncer) sessionIDsAvailableInChunks(entries []ChunkEntry, knownChunks 
 			return nil, fmt.Errorf("read chunk %s: %w", entry.ID, err)
 		}
 
-		var chunk ChunkData
-		if err := json.Unmarshal(chunkJSON, &chunk); err != nil {
-			if knownChunks[entry.ID] {
-				continue
-			}
-			return nil, fmt.Errorf("parse chunk %s: %w", entry.ID, err)
-		}
 		if sy.importProject != "" {
 			chunk, err = sy.filterImportProject(chunk)
 			if err != nil {

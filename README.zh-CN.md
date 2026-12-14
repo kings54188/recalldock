@@ -62,33 +62,33 @@ Codex、Antigravity 与 Claude Code 的真实 Windows 交互会话尚未实测�
 
 ## 下载与快速安装
 
-> 本源码版本为 `0.5.0`。对应的 Linux 与 Windows 安装包见 [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.5.0)。
+> 本源码版本为 `0.5.1`。对应的 Linux 与 Windows 安装包见 [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.5.1)。
 
 > **从 0.3.x 升级需要停机。** 切换到 advisory lock 之前，请停止所有 RecallDock 进程。预检与回滚步骤见 [锁迁移文档](docs/ADVISORY-LOCKS.md)。
 
 ### Linux (`x86_64` / `amd64`)
 
-1. 下载 `recalldock_0.5.0_linux_amd64.tar.gz` 与 `checksums.txt`，校验文件完整性。
+1. 下载 `recalldock_0.5.1_linux_amd64.tar.gz` 与 `checksums.txt`，校验文件完整性。
    ```sh
    sha256sum -c checksums.txt --ignore-missing
    ```
 2. 解压到固定的版本目录（安装后会引用其中运行时，请勿放在临时目录后再删）：
    ```sh
    mkdir -p ~/.local/share/recalldock/releases
-   tar -xzf recalldock_0.5.0_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
-   mv ~/.local/share/recalldock/releases/recalldock_0.5.0_linux_amd64 ~/.local/share/recalldock/releases/0.5.0
+   tar -xzf recalldock_0.5.1_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
+   mv ~/.local/share/recalldock/releases/recalldock_0.5.1_linux_amd64 ~/.local/share/recalldock/releases/0.5.1
    ```
 3. 运行引导安装命令（自动识别当前发布包路径、HOME 和已安装宿主，展示完整变更摘要和自动备份目录，由你确认 `[y/N]` 后才执行受保护安装）：
    ```sh
-   python3 ~/.local/share/recalldock/releases/0.5.0/tools/install-local.py --interactive
+   python3 ~/.local/share/recalldock/releases/0.5.1/tools/install-local.py --interactive
    ```
    完成后运行 `recalldock version` 验证。脚本化无交互参数、自定义 `--host`、升级与回滚方式见 [docs/INSTALLATION.md](docs/INSTALLATION.md)。
 
 ### Windows (`x64` / `amd64` 原生 —— 无需 WSL2、无需管理员权限)
 
-1. 下载 `recalldock_0.5.0_windows_amd64.zip` 与 `checksums.txt`，在 PowerShell 中校验 SHA256。
+1. 下载 `recalldock_0.5.1_windows_amd64.zip` 与 `checksums.txt`，在 PowerShell 中校验 SHA256。
    ```powershell
-   $zip = "recalldock_0.5.0_windows_amd64.zip"
+   $zip = "recalldock_0.5.1_windows_amd64.zip"
    $actual = (Get-FileHash .\$zip -Algorithm SHA256).Hash.ToLower()
    $expected = ((Select-String -Path .\checksums.txt -Pattern "\b$([regex]::Escape($zip))$").Line -split '\s+')[0].ToLower()
    if ($actual -eq $expected) { "OK: SHA256 校验通过 ($actual)" } else { throw "SHA256 不匹配: $actual != $expected" }
@@ -211,12 +211,28 @@ recalldock gateway list
 
 ---
 
+## 三分钟记忆演示（Linux / Bash）
+
+下面在本机创建一个演示项目，保存一条已验证的决策，再搜索它。示例使用 RecallDock 默认数据目录；若要在全新 HOME 和数据目录中试跑，请复制 [隔离演示](examples/quickstart.md)。同一演示数据目录只运行一次；现有 topic 的后续修改需使用 `memory update`。
+
+```sh
+mkdir -p ~/recalldock-demo
+cd ~/recalldock-demo
+recalldock save "让迁移可回滚" "修改 Schema 前先备份，并保留回滚路径。" --project docs-demo --type decision --topic demo/migrations
+recalldock search "Schema 备份 回滚" --project docs-demo
+```
+
+显式 `docs-demo` 名称用于操作人 CLI 临时演示，不创建目录绑定。真实项目请使用上方完整快速上手中的注册与绑定流程。接入 Agent 请看 [MCP 宿主教程](docs/MCP-SETUP.md)；配置和工作流示例见 [examples/](examples/)。
+
 ## 详细文档
 
 - [Linux 安装、升级与回滚指南](docs/INSTALLATION.md)
 - [Windows 原生使用说明](docs/WINDOWS.md)
 - [MCP Gateway 后端管理指南（增删改、扫描与权限）](docs/GATEWAY-MCP.md)
 - [CLI 快速上手与日常操作](docs/LOCAL-QUICKSTART.md)
+- [MCP 宿主接入教程（Codex、Claude Code、Antigravity CLI、DSH）](docs/MCP-SETUP.md)
+- [常见问题](docs/FAQ.md)
+- [可复制示例](examples/)
 - [AI Agent 宿主适配与兼容边界](docs/HOST-ADAPTERS.md)
 - [运行期护栏设计决策与边界](docs/GUARDS-V2.md)
 - [安全模型与边界说明](SECURITY.md) | [Gateway 授权机制](docs/GATEWAY-AUTH.md)

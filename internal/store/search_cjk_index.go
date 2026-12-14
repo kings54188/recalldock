@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"unicode"
 
@@ -274,7 +275,7 @@ func matchesAnyExcludedClause(obs Observation, negs []string) bool {
 	if len(negs) == 0 {
 		return false
 	}
-	haystack := normalizeSearchText(obs.Title + "\n" + obs.Content + "\n" + obs.Abstract + "\n" + obs.Overview + "\n" + derefString(obs.TopicKey))
+	haystack := normalizeSearchText(obs.Title + "\n" + obs.Content + "\n" + obs.Abstract + "\n" + obs.Overview + "\n" + obs.MemoryPath + "\n" + derefString(obs.TopicKey))
 	for _, neg := range negs {
 		for _, groups := range cjkFallbackClauses(neg, "all") {
 			if matchesQueryGroups(haystack, groups, "all") {
@@ -338,72 +339,16 @@ func cjkTermExpression(term string) string {
 }
 
 func (s *Store) searchCJKPreview(query string, opts SearchOptions, limit int) ([]SearchResult, error) {
-	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	s.cjkPreview.mu.Lock()
+	defer s.cjkPreview.mu.Unlock()
+	conn, tx, identity, err := s.beginCJKPreview()
 	if err != nil {
 		return nil, err
 	}
+	defer conn.Close()
 	defer tx.Rollback()
-	index, err := sql.Open("sqlite", ":memory:")
+	index, err := s.cjkPreviewIndex(tx, identity, opts)
 	if err != nil {
-		return nil, err
-	}
-	defer index.Close()
-	index.SetMaxOpenConns(1)
-	if _, err := index.Exec(`CREATE VIRTUAL TABLE documents USING fts5(title, content, topic_key);
-		CREATE TABLE ordering(id INTEGER PRIMARY KEY, pinned INTEGER, last_recall_at TEXT, created_at TEXT)`); err != nil {
-		return nil, err
-	}
-	querySQL := `SELECT o.id, o.title, o.content, ifnull(o.topic_key,''), o.pinned, o.last_recall_at, o.created_at
-		FROM observations o WHERE o.deleted_at IS NULL AND o.archived_at IS NULL`
-	args := []any{}
-	querySQL, args = appendSearchProjectScopeFilter(querySQL, args, "o.", opts.Project, opts.Scope)
-	if opts.Type != "" {
-		querySQL += " AND o.type=?"
-		args = append(args, opts.Type)
-	}
-	querySQL += memoryClassProfileClause(opts.Profile, "o.memory_class")
-	if !opts.IncludeStale {
-		querySQL += " AND o.stale_at IS NULL AND o.summary_state != 'stale'"
-	}
-	if opts.Since != "" {
-		querySQL += " AND o.created_at>=?"
-		args = append(args, opts.Since)
-	}
-	if opts.Until != "" {
-		querySQL += " AND o.created_at<?"
-		args = append(args, opts.Until)
-	}
-	if opts.RootPath != "" {
-		querySQL += " AND (o.memory_path=? OR o.memory_path LIKE ? ESCAPE '\\')"
-		args = append(args, opts.RootPath, searchPathPattern(opts.RootPath))
-	}
-	rows, err := tx.Query(querySQL, args...)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var id int64
-		var title, content, topic, created string
-		var recalled *string
-		var pinned bool
-		if err := rows.Scan(&id, &title, &content, &topic, &pinned, &recalled, &created); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if _, err := index.Exec(`INSERT INTO documents(rowid,title,content,topic_key) VALUES(?,?,?,?)`, id, cjkIndexText(title), cjkIndexText(content), cjkIndexText(topic)); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if _, err := index.Exec(`INSERT INTO ordering VALUES(?,?,?,?)`, id, pinned, recalled, created); err != nil {
-			rows.Close()
-			return nil, err
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	if err := rows.Close(); err != nil {
 		return nil, err
 	}
 	posQuery, negClauses, hasExplicitNOT := splitExplicitNOTClauses(query)
@@ -461,10 +406,13 @@ func (s *Store) searchCJKPreview(query string, opts SearchOptions, limit int) ([
 	if err := ranked.Err(); err != nil {
 		return nil, err
 	}
+	if err := ranked.Close(); err != nil {
+		return nil, err
+	}
 	if len(results) < limit {
 		terms, _ := literalQueryTerms(effectiveQuery)
 		if hasSingleCJKTerm(terms) {
-			return s.searchSingleCJKFallbackTx(tx, effectiveQuery, negClauses, opts, limit, results)
+			return s.searchSingleCJKIndexedSupplementTx(tx, index, effectiveQuery, negClauses, opts, limit, results)
 		}
 	}
 	return results, nil
@@ -560,7 +508,7 @@ func (s *Store) queryCJKIndexTx(tx *sql.Tx, query, effectiveQuery string, negCla
 		return nil, err
 	}
 	if len(results) < limit && hasSingleCJKTerm(terms) {
-		results, err = s.searchSingleCJKFallbackTx(tx, effectiveQuery, negClauses, opts, limit, results)
+		results, err = s.searchSingleCJKIndexedSupplementTx(tx, nil, effectiveQuery, negClauses, opts, limit, results)
 		if err != nil {
 			return nil, err
 		}
@@ -660,11 +608,44 @@ func cjkFallbackClauses(query, matchMode string) [][][]string {
 	return nil
 }
 
-// searchSingleCJKFallbackTx supplements observations_cjk_fts when a query
-// includes a single CJK character (which is not indexed inside 2+ char runs).
-// It runs inside the caller's snapshot transaction with bounded SQL filtering
-// and exact Go term-boundary verification so ASCII tokens stay boundary-safe.
-func (s *Store) searchSingleCJKFallbackTx(tx *sql.Tx, query string, negClauses []string, opts SearchOptions, limit int, existing []SearchResult) ([]SearchResult, error) {
+// Restrict each OR branch by one necessary indexed CJK character. Other
+// literal terms retain their original substring prefilter: for example é can
+// match inside Café, and ASCII substring false positives affect the historical
+// bounded candidate ordering. An OR branch without a CJK anchor needs the
+// original compatibility candidate set; pure single-character queries always
+// use the inverted index.
+func singleCJKSupplementExpression(clauses [][][]string) string {
+	var parts []string
+	for _, clause := range clauses {
+		anchor := ""
+		for _, group := range clause {
+			for _, term := range group {
+				for _, r := range term {
+					if isCJKRune(r) {
+						anchor = cjkTermExpression(string(r))
+						break
+					}
+				}
+				if anchor != "" {
+					break
+				}
+			}
+			if anchor != "" {
+				break
+			}
+		}
+		if anchor == "" {
+			return ""
+		}
+		parts = append(parts, anchor)
+	}
+	return strings.Join(parts, " OR ")
+}
+
+// searchSingleCJKIndexedSupplementTx fills candidates rejected by NOT/source
+// checks using the existing unigram FTS projection. The exact substring filter
+// and bounded ranking stay unchanged, but only inverted-index hits reach them.
+func (s *Store) searchSingleCJKIndexedSupplementTx(tx *sql.Tx, previewIndex *sql.DB, query string, negClauses []string, opts SearchOptions, limit int, existing []SearchResult) ([]SearchResult, error) {
 	remaining := limit - len(existing)
 	if remaining <= 0 {
 		return existing, nil
@@ -674,9 +655,46 @@ func (s *Store) searchSingleCJKFallbackTx(tx *sql.Tx, query string, negClauses [
 		return existing, nil
 	}
 
+	candidateSQL := "SELECT rowid FROM observations_cjk_fts WHERE observations_cjk_fts MATCH ?"
+	candidateArg := any(singleCJKSupplementExpression(clauses))
+	if previewIndex != nil && candidateArg != "" {
+		rows, err := previewIndex.Query("SELECT rowid FROM documents WHERE documents MATCH ?", candidateArg)
+		if err != nil {
+			return nil, err
+		}
+		var ids []int64
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			ids = append(ids, id)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		if len(ids) == 0 {
+			return existing, nil
+		}
+		data, err := json.Marshal(ids)
+		if err != nil {
+			return nil, err
+		}
+		candidateSQL, candidateArg = "SELECT value FROM json_each(?)", string(data)
+	}
 	haystack := `lower(o.title || char(10) || o.content || char(10) || ifnull(o.topic_key, ''))`
 	clauseSQL := make([]string, 0, len(clauses))
-	args := make([]any, 0, 16)
+	args := []any{}
+	candidateFilter := ""
+	if candidateArg != "" {
+		candidateFilter = "o.id IN (" + candidateSQL + ") AND "
+		args = append(args, candidateArg)
+	}
 	uniqueTerms := make([]string, 0, maxSubstringFallbackCandidates)
 	seenTerm := make(map[string]struct{}, maxSubstringFallbackCandidates)
 
@@ -702,7 +720,7 @@ func (s *Store) searchSingleCJKFallbackTx(tx *sql.Tx, query string, negClauses [
 
 	sqlQ := `SELECT ` + observationSelectColumns + `
 		FROM observations o
-		WHERE o.deleted_at IS NULL AND o.archived_at IS NULL AND (` + strings.Join(clauseSQL, " OR ") + `)`
+		WHERE ` + candidateFilter + `o.deleted_at IS NULL AND o.archived_at IS NULL AND (` + strings.Join(clauseSQL, " OR ") + `)`
 	sqlQ, args = appendSearchProjectScopeFilter(sqlQ, args, "o.", opts.Project, opts.Scope)
 	if opts.Type != "" {
 		sqlQ += " AND o.type=?"

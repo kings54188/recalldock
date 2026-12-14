@@ -24,6 +24,7 @@ func (p *Pool) Close() {
 		leases = append(leases, l)
 	}
 	p.leases = map[string]*lease{}
+	p.leaseByKey = map[leaseKey]*lease{}
 	p.retiring = map[*lease]struct{}{}
 	// Mark released inside the same critical section as the drain.
 	for _, l := range leases {

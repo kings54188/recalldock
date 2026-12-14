@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from fnmatch import fnmatchcase
+import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
@@ -253,10 +254,49 @@ def validate_output_path(output: Path, source: Path) -> None:
         raise ValueError(f'--output must not contain or equal --source: {output} vs {source_resolved}')
 
 
+def file_sha256(path: Path) -> str:
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def source_fingerprints(source: Path, included: list[str]) -> dict[str, str]:
+    fingerprints = {}
+    for rel in included:
+        src = source / rel
+        if src.is_symlink():
+            raise ValueError(f'refusing to export symlink: {rel}')
+        fingerprints[rel] = file_sha256(src)
+    return fingerprints
+
+
+def verify_fingerprints(target: Path, fingerprints: dict[str, str]) -> list[str]:
+    errors = []
+    present = set()
+    for path in target.rglob('*'):
+        rel = path.relative_to(target).as_posix()
+        parts = PurePosixPath(rel).parts
+        if parts[0] == '.git' or '__pycache__' in parts or rel.endswith('.pyc'):
+            continue
+        if path.is_symlink() or path.is_file():
+            present.add(rel)
+    for rel in sorted(present - fingerprints.keys()):
+        errors.append(f'fingerprint unexpected file: {rel}')
+    for rel, expected in fingerprints.items():
+        path = target / rel
+        if rel not in present:
+            errors.append(f'fingerprint missing file: {rel}')
+        elif path.is_symlink() or any(parent.is_symlink() for parent in path.parents if parent != target and target in parent.parents):
+            errors.append(f'fingerprint symlink forbidden: {rel}')
+        elif file_sha256(path) != expected:
+            errors.append(f'fingerprint mismatch: {rel}')
+    return errors
+
+
 def export_tree(source: Path, output: Path, manifest: dict) -> dict:
     validate_output_path(output, source)
     files = list_source_files(source)
     included, excluded = classify_files(files, manifest)
+    fingerprints = source_fingerprints(source, included)
     if output.exists():
         if not (output / '.git').exists():
             raise ValueError(
@@ -283,9 +323,18 @@ def export_tree(source: Path, output: Path, manifest: dict) -> dict:
         shutil.copy2(src, dst)
 
     errors = audit_target(output, manifest)
+    errors.extend(verify_fingerprints(output, fingerprints))
+    # Detect source changes during copying, rather than certifying mixed snapshots.
+    if source_fingerprints(source, included) != fingerprints:
+        errors.append('source fingerprint changed during export')
     if errors:
         raise ValueError('post-export audit failed:\n  ' + '\n  '.join(errors))
-    return {'included': len(included), 'excluded': len(excluded), 'output': str(output)}
+    return {
+        'included': len(included), 'excluded': len(excluded), 'output': str(output),
+        'fingerprints': fingerprints,
+        'manifest_sha256': hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode()).hexdigest(),
+        'scanner_sha256': file_sha256(Path(__file__)),
+    }
 
 
 def main() -> int:
@@ -293,7 +342,7 @@ def main() -> int:
     parser.add_argument('--source', type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument('--manifest', type=Path)
     parser.add_argument('--output')
-    parser.add_argument('--check', action='store_true', help='audit --target against manifest and leak rules')
+    parser.add_argument('--check', action='store_true', help='audit leak rules; with --target also compare source file SHA-256 and file set')
     parser.add_argument('--dry-run', action='store_true', help='export and audit in an auto-cleaned temporary directory')
     parser.add_argument('--target', type=Path)
     args = parser.parse_args()
@@ -311,6 +360,9 @@ def main() -> int:
     if args.check:
         target = (args.target or source).resolve()
         errors = audit_target(target, manifest)
+        if args.target is not None:
+            included, _ = classify_files(list_source_files(source), manifest)
+            errors.extend(verify_fingerprints(target, source_fingerprints(source, included)))
         if errors:
             print(json.dumps({'ok': False, 'errors': errors}, indent=2, ensure_ascii=False), file=sys.stderr)
             return 1

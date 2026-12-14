@@ -62,33 +62,33 @@ A live interactive Windows session has not yet been run for Codex, Antigravity, 
 
 ## Download & Quick Install
 
-> This source tree is version `0.5.0`. For the corresponding Linux and Windows packages, see [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.5.0).
+> This source tree is version `0.5.1`. For the corresponding Linux and Windows packages, see [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.5.1).
 
 > **Upgrading from 0.3.x requires downtime.** Stop all RecallDock processes before switching to the new advisory locks. Follow the preflight and rollback steps in the [lock migration guide](docs/ADVISORY-LOCKS.md).
 
 ### Linux (`x86_64` / `amd64`)
 
-1. Download `recalldock_0.5.0_linux_amd64.tar.gz` and `checksums.txt`, then verify:
+1. Download `recalldock_0.5.1_linux_amd64.tar.gz` and `checksums.txt`, then verify:
    ```sh
    sha256sum -c checksums.txt --ignore-missing
    ```
 2. Extract to a permanent versioned directory (do not delete this directory later):
    ```sh
    mkdir -p ~/.local/share/recalldock/releases
-   tar -xzf recalldock_0.5.0_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
-   mv ~/.local/share/recalldock/releases/recalldock_0.5.0_linux_amd64 ~/.local/share/recalldock/releases/0.5.0
+   tar -xzf recalldock_0.5.1_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
+   mv ~/.local/share/recalldock/releases/recalldock_0.5.1_linux_amd64 ~/.local/share/recalldock/releases/0.5.1
    ```
 3. Run the guided installer (auto-detects your release path, home directory, and installed hosts, shows every change and automatic backup path, and asks `[y/N]` before modifying anything):
    ```sh
-   python3 ~/.local/share/recalldock/releases/0.5.0/tools/install-local.py --interactive
+   python3 ~/.local/share/recalldock/releases/0.5.1/tools/install-local.py --interactive
    ```
    Verify with `recalldock version`. For scripted non-interactive install, custom `--host` flags, upgrade, and rollback options, see [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
 ### Windows (`x64` / `amd64` Native — No WSL2 or Admin Required)
 
-1. Download `recalldock_0.5.0_windows_amd64.zip` and `checksums.txt`, then verify the SHA256 in PowerShell.
+1. Download `recalldock_0.5.1_windows_amd64.zip` and `checksums.txt`, then verify the SHA256 in PowerShell.
    ```powershell
-   $zip = "recalldock_0.5.0_windows_amd64.zip"
+   $zip = "recalldock_0.5.1_windows_amd64.zip"
    $actual = (Get-FileHash .\$zip -Algorithm SHA256).Hash.ToLower()
    $expected = ((Select-String -Path .\checksums.txt -Pattern "\b$([regex]::Escape($zip))$").Line -split '\s+')[0].ToLower()
    if ($actual -eq $expected) { "OK: SHA256 matches ($actual)" } else { throw "SHA256 mismatch: $actual != $expected" }
@@ -113,6 +113,19 @@ go build -ldflags='-X main.version=dev' -o /tmp/recalldock ./cmd/recalldock
 ---
 
 ## Simplest Quickstart
+
+### A 3-minute memory demo (Linux / Bash)
+
+This walkthrough creates a local demo project, saves one verified decision, then searches it. It uses the normal RecallDock data directory. For a disposable run with a new HOME and data directory, copy the [isolated walkthrough](examples/quickstart.md) instead. Run once per demo data directory; repeat edits to an existing topic require `memory update`.
+
+```sh
+mkdir -p ~/recalldock-demo
+cd ~/recalldock-demo
+recalldock save "Keep migrations reversible" "Before changing a schema, take a backup and keep a rollback path." --project docs-demo --type decision --topic demo/migrations
+recalldock search "schema backup rollback" --project docs-demo
+```
+
+The explicit `docs-demo` alias scopes this operator CLI demo without creating a directory binding. For a real project, use the registered project and binding steps below. Continue with [MCP host setup](docs/MCP-SETUP.md) to connect an agent, or see [examples/](examples/) for copyable configs and workflows.
 
 ### Linux (Bash)
 
@@ -216,6 +229,9 @@ See [Privacy & Network Behaviour](docs/PRIVACY.md). In short: this program does 
 - [Installation, Upgrade & Rollback (Linux)](docs/INSTALLATION.md)
 - [Windows Native Guide](docs/WINDOWS.md)
 - [Managing MCP Servers with the Gateway](docs/GATEWAY-MCP.md)
+- [Connect Codex, Claude Code, Antigravity CLI, and DSH](docs/MCP-SETUP.md)
+- [FAQ](docs/FAQ.md)
+- [Copyable examples](examples/)
 - [CLI Quickstart & Daily Usage](docs/LOCAL-QUICKSTART.md)
 - [Host Adapters & Compatibility Boundaries](docs/HOST-ADAPTERS.md)
 - [Runtime Guards Design & Boundaries](docs/GUARDS-V2.md)

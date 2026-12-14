@@ -7,11 +7,13 @@ subdirectories. Every test here asserts BOTH a non-zero exit AND zero deleted
 files in the would-be victim tree.
 """
 import importlib.util
+import hashlib
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 SCRIPT = Path(__file__).with_name('export-public.py')
@@ -104,6 +106,43 @@ class ValidateOutputPathTest(unittest.TestCase):
             self.assertEqual(report['included'], 2)  # README.md + public-export-manifest.json
             self.assertTrue((output / 'README.md').exists())
             self.assertFalse((output / 'private').exists())
+            self.assertEqual(report['fingerprints']['README.md'], hashlib.sha256(b'ok\n').hexdigest())
+            self.assertEqual(len(report['manifest_sha256']), 64)
+            self.assertEqual(len(report['scanner_sha256']), 64)
+
+    def test_copy_corruption_fails_even_when_content_scan_is_clean(self):
+        with tempfile.TemporaryDirectory(prefix='ep-corrupt-') as tmp:
+            base = Path(tmp)
+            source = self._mksource(base)
+            original_copy = ep.shutil.copy2
+
+            def corrupt(src, dst):
+                result = original_copy(src, dst)
+                if Path(src).name == 'README.md':
+                    Path(dst).write_text('clean but wrong bytes\n')
+                return result
+
+            with mock.patch.object(ep.shutil, 'copy2', side_effect=corrupt):
+                with self.assertRaisesRegex(ValueError, 'fingerprint mismatch'):
+                    ep.export_tree(source, base / 'out', ep.load_manifest(source / 'public-export-manifest.json'))
+
+    def test_check_against_source_rejects_changed_missing_and_extra_files(self):
+        for mutation in ['changed', 'missing', 'extra']:
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory(prefix='ep-check-') as tmp:
+                base = Path(tmp)
+                source = self._mksource(base)
+                output = base / 'out'
+                manifest = ep.load_manifest(source / 'public-export-manifest.json')
+                ep.export_tree(source, output, manifest)
+                if mutation == 'changed':
+                    (output / 'README.md').write_text('different safe content\n')
+                elif mutation == 'missing':
+                    (output / 'README.md').unlink()
+                else:
+                    (output / 'extra.md').write_text('safe extra\n')
+                proc = subprocess.run([sys.executable, '-I', '-B', str(SCRIPT), '--source', str(source), '--check', '--target', str(output)], capture_output=True, text=True)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn('fingerprint', proc.stderr)
 
     def test_happy_path_refreshes_existing_git_clone(self):
         with tempfile.TemporaryDirectory(prefix='ep-guard-') as tmp:

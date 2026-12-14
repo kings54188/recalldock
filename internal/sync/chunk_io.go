@@ -1,8 +1,11 @@
 package sync
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 
@@ -77,7 +80,26 @@ func (sy *Syncer) readChunk(id string) ([]byte, error) {
 	if err := checkJSONSize(data); err != nil {
 		return nil, err
 	}
+	hash := sha256.Sum256(data)
+	if err := validateChunkDigest(id, hash[:]); err != nil {
+		return nil, err
+	}
 	return data, nil
+}
+
+// Legacy packages may use descriptive IDs. Content-addressed IDs must still
+// match their bytes before a chunk can be applied or marked as synchronized.
+func validateChunkDigest(id string, digest []byte) error {
+	if len(id) != 8 {
+		return nil
+	}
+	if _, err := hex.DecodeString(id); err != nil {
+		return nil
+	}
+	if !strings.EqualFold(id, hex.EncodeToString(digest)[:8]) {
+		return fmt.Errorf("chunk ID mismatch: %s", id)
+	}
+	return nil
 }
 
 // ManifestSummary returns a human-readable summary of the manifest.
@@ -113,4 +135,70 @@ func ManifestSummary(m *Manifest) string {
 		len(m.Chunks), totalMemories, totalSessions,
 		strings.Join(authorStrs, ", "),
 	)
+}
+
+// writeChunkJSON writes compact ChunkData JSON with only one entity encoded at a time.
+func writeChunkJSON(w io.Writer, chunk *ChunkData) error {
+	if _, err := io.WriteString(w, "{"); err != nil {
+		return err
+	}
+	fields := 0
+	field := func(name string, isNil bool, n int, item func(int) error) error {
+		if fields > 0 {
+			if _, err := io.WriteString(w, ","); err != nil {
+				return err
+			}
+		}
+		fields++
+		key, _ := json.Marshal(name)
+		if _, err := w.Write(key); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(w, ":"); err != nil {
+			return err
+		}
+		if isNil {
+			_, err := io.WriteString(w, "null")
+			return err
+		}
+		if _, err := io.WriteString(w, "["); err != nil {
+			return err
+		}
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				if _, err := io.WriteString(w, ","); err != nil {
+					return err
+				}
+			}
+			if err := item(i); err != nil {
+				return err
+			}
+		}
+		_, err := io.WriteString(w, "]")
+		return err
+	}
+	write := func(v any) error {
+		b, err := jsonMarshalChunk(v)
+		if err != nil {
+			return fmt.Errorf("marshal chunk: %w", err)
+		}
+		_, err = w.Write(b)
+		return err
+	}
+	if err := field("sessions", chunk.Sessions == nil, len(chunk.Sessions), func(i int) error { return write(chunk.Sessions[i]) }); err != nil {
+		return err
+	}
+	if err := field("observations", chunk.Observations == nil, len(chunk.Observations), func(i int) error { return write(chunk.Observations[i]) }); err != nil {
+		return err
+	}
+	if err := field("prompts", chunk.Prompts == nil, len(chunk.Prompts), func(i int) error { return write(chunk.Prompts[i]) }); err != nil {
+		return err
+	}
+	if len(chunk.Mutations) > 0 {
+		if err := field("mutations", false, len(chunk.Mutations), func(i int) error { return write(chunk.Mutations[i]) }); err != nil {
+			return err
+		}
+	}
+	_, err := io.WriteString(w, "}")
+	return err
 }

@@ -89,6 +89,43 @@ func TestReadManifestParsesMachineActionableErrorPayload(t *testing.T) {
 	}
 }
 
+func TestTransportErrorsRedactReflectedBearerToken(t *testing.T) {
+	const token = "synthetic-audit-bearer-credential"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "rejected " + r.Header.Get("Authorization"), "error_code": "unauthorized"})
+	}))
+	defer srv.Close()
+	rt, err := NewRemoteTransport(srv.URL, token, "proj-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mt, err := NewMutationTransport(srv.URL, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := []func() error{
+		func() error { _, err := rt.ReadManifest(); return err },
+		func() error { return rt.WriteChunk("", []byte(`{"sessions":[]}`), engramsync.ChunkEntry{}) },
+		func() error { _, err := rt.ReadChunk("audit"); return err },
+		func() error { _, err := mt.PushMutations(nil); return err },
+		func() error { _, err := mt.PullMutations(0, 1); return err },
+	}
+	for i, check := range checks {
+		err := check()
+		var status *HTTPStatusError
+		if !errors.As(err, &status) {
+			t.Fatalf("case %d: expected status error, got %v", i, err)
+		}
+		if strings.Contains(err.Error(), token) || strings.Contains(status.Body, token) {
+			t.Errorf("case %d: reflected credential escaped into error", i)
+		}
+		if status.ErrorCode != "unauthorized" {
+			t.Errorf("case %d: lost error code", i)
+		}
+	}
+}
+
 func TestWriteChunkCanonicalizesPayloadAndChunkID(t *testing.T) {
 	var gotChunkID string
 	var gotClientCreatedAt string

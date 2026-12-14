@@ -82,8 +82,10 @@ func gatedPoolFixture(t *testing.T) (*Pool, Server, func()) {
 	t.Helper()
 	dir := t.TempDir()
 	gate := filepath.Join(dir, "gate")
+	started := filepath.Join(dir, "started")
 	runtime := backendRuntime(t, "gated")
 	runtime.Env["RECALLDOCK_GATEWAY_TEST_GATE"] = gate
+	runtime.Env["RECALLDOCK_GATEWAY_TEST_STARTED"] = started
 	source := sourceFixture(t, "json", "{}")
 	body, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"test": runtime}})
 	if err := os.WriteFile(source.Path, body, 0600); err != nil {
@@ -125,6 +127,26 @@ func gatedPoolFixture(t *testing.T) (*Pool, Server, func()) {
 	}
 	release := func() { _ = os.WriteFile(gate, nil, 0600) }
 	return p, reg.Servers["test"], release
+}
+
+func waitForBackendStart(t *testing.T, source Source) {
+	t.Helper()
+	runtime, _, err := source.Read()
+	if err != nil {
+		t.Fatalf("read backend source: %v", err)
+	}
+	marker := runtime.Env["RECALLDOCK_GATEWAY_TEST_STARTED"]
+	if marker == "" {
+		t.Fatal("gated backend has no start marker")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(marker); err == nil {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("backend did not reach its controlled handshake: %s", marker)
 }
 
 // waitForPending blocks until the pool has registered a pending connect.
@@ -1435,28 +1457,17 @@ func TestConcurrentRemoveCannotLeaveDiscoveredCatalog(t *testing.T) {
 }
 
 func TestLateDiscoverCannotRollbackNewCatalog(t *testing.T) {
-	p, _, release := gatedPoolFixture(t)
+	p, server, release := gatedPoolFixture(t)
 	firstDone := make(chan error, 1)
 	go func() {
 		_, _, err := p.Discover("test")
 		firstDone <- err
 	}()
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		p.mu.Lock()
-		active := len(p.transient)
-		p.mu.Unlock()
-		if active > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("first Discover did not enter its controlled handshake")
-		}
-		time.Sleep(time.Millisecond)
-	}
-
-	reg, _ := p.registry()
-	source := reg.Servers["test"].Source
+	source := server.Source
+	// Registration in p.transient only proves that Discover started. Wait until
+	// the first synthetic backend has read the original config and reached its
+	// gated handshake before changing the source file.
+	waitForBackendStart(t, source)
 	runtime, _, err := source.Read()
 	if err != nil {
 		t.Fatal(err)
@@ -1473,8 +1484,8 @@ func TestLateDiscoverCannotRollbackNewCatalog(t *testing.T) {
 		secondDone <- err
 	}()
 	release()
-	if err := <-firstDone; err == nil {
-		t.Fatal("late discovery committed after its source configuration changed")
+	if err := <-firstDone; !errors.Is(err, ErrChanged) {
+		t.Fatalf("stale discovery: got %v, want ErrChanged", err)
 	}
 	if err := <-secondDone; err != nil {
 		t.Fatalf("new discovery: %v", err)
@@ -1484,7 +1495,7 @@ func TestLateDiscoverCannotRollbackNewCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg, _ = p.registry()
+	reg, _ := p.registry()
 	if reg.Servers["test"].ConfigHash != currentHash {
 		t.Fatalf("registry hash rolled back: got %q want %q", reg.Servers["test"].ConfigHash, currentHash)
 	}

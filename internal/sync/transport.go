@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 )
@@ -31,6 +32,27 @@ type Transport interface {
 	// ReadChunk reads a compressed chunk from the transport.
 	// Returns the raw bytes (gzipped for FileTransport, JSON for remote).
 	ReadChunk(chunkID string) ([]byte, error)
+}
+
+type streamingChunkTransport interface {
+	WriteChunkStream(chunkID string, write func(io.Writer) error, entry ChunkEntry) error
+}
+type chunkHashLimitWriter struct {
+	w    io.Writer
+	hash io.Writer
+	n    int
+}
+
+func (w *chunkHashLimitWriter) Write(p []byte) (int, error) {
+	if w.n+len(p) > maxSyncJSONBytes {
+		return 0, fmt.Errorf("sync JSON exceeds %d-byte limit; split the data into smaller chunks", maxSyncJSONBytes)
+	}
+	n, e := w.w.Write(p)
+	if n > 0 {
+		_, _ = w.hash.Write(p[:n])
+		w.n += n
+	}
+	return n, e
 }
 
 // ─── FileTransport ──────────────────────────────────────────────────────────
@@ -132,12 +154,31 @@ func (ft *FileTransport) WriteManifest(m *Manifest) error {
 	return nil
 }
 
+// WriteChunkStream writes bounded JSON directly into gzip without a complete
+// serialized chunk buffer. Publication uses the same protected path as WriteChunk.
+func (ft *FileTransport) WriteChunkStream(chunkID string, write func(io.Writer) error, _ ChunkEntry) error {
+	return ft.writeChunk(chunkID, func(f *os.File) error {
+		gz := gzipWriterFactory(f)
+		bounded := &chunkHashLimitWriter{w: gz, hash: io.Discard}
+		writeErr := write(bounded)
+		closeErr := gz.Close()
+		if writeErr != nil {
+			return writeErr
+		}
+		return closeErr
+	})
+}
+
 // WriteChunk writes gzipped chunk data to the chunks/ subdirectory.
 func (ft *FileTransport) WriteChunk(chunkID string, data []byte, _ ChunkEntry) error {
-	if err := validateChunkID(chunkID); err != nil {
+	if err := checkJSONSize(data); err != nil {
 		return err
 	}
-	if err := checkJSONSize(data); err != nil {
+	return ft.writeChunk(chunkID, func(f *os.File) error { return writeGzipFile(f, data) })
+}
+
+func (ft *FileTransport) writeChunk(chunkID string, write func(*os.File) error) error {
+	if err := validateChunkID(chunkID); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(ft.syncDir, 0755); err != nil {
@@ -172,7 +213,7 @@ func (ft *FileTransport) WriteChunk(chunkID string, data []byte, _ ChunkEntry) e
 		return fmt.Errorf("create chunk temporary file: %w", err)
 	}
 	defer chunksRoot.Remove(tempName)
-	writeErr := writeGzipFile(f, data)
+	writeErr := write(f)
 	closeErr := f.Close()
 	if writeErr != nil {
 		return fmt.Errorf("write chunk temporary file: %w", writeErr)

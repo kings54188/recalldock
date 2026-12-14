@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"recalldock.local/recalldock/internal/privatefs"
 	"runtime"
+	"sync/atomic"
 	"time"
 )
 
@@ -63,9 +64,11 @@ func (s *Store) MaxObservationLength() int {
 // ─── Store ───────────────────────────────────────────────────────────────────
 
 type Store struct {
-	db    *sql.DB
-	cfg   Config
-	hooks storeHooks
+	db              *sql.DB
+	cfg             Config
+	hooks           storeHooks
+	hasNonASCIISeen atomic.Bool
+	cjkPreview      cjkPreviewCache
 }
 
 type execer interface {
@@ -336,6 +339,12 @@ func newWithoutRepair(cfg Config) (*Store, error) {
 }
 
 func (s *Store) Close() error {
+	s.cjkPreview.mu.Lock()
+	defer s.cjkPreview.mu.Unlock()
+	if s.cjkPreview.index != nil {
+		s.cjkPreview.index.Close()
+		s.cjkPreview.index = nil
+	}
 	return s.db.Close()
 }
 

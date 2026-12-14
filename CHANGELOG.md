@@ -4,6 +4,18 @@
 
 版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
 
+## 0.5.1 — 2026-12-15（检索与同步优化、防护修复和使用文档）
+
+- **fix(verifier)** receipt 使用完整 SHA-256；VERIFIED 事件持久化失败时返回 UNKNOWN 并传播错误，不再返回成功 receipt。旧 receipt 保持可读，新 receipt 的十六进制摘要由 32 字符增至 64 字符。
+- **feat(guards)** 新增合成脱敏/导出探针并接入 gate-fast；导出前后核对逐文件 SHA-256 与文件集合，输出 manifest 与扫描器指纹。参见 [防护验证说明](docs/GUARD-CANARY.md)。
+
+- **perf(store/gateway)** 优化诊断会话聚合、Gateway lease 身份索引与非 ASCII 存在性缓存；层级 NOT 排除同时检查 MemoryPath。
+- **perf(store)** 缓存只读 CJK Preview 内存索引，按连接、事务数据版本和过滤条件失效；单 CJK 字补充检索复用倒排候选，保持过滤、排序与分页语义。
+- **perf(sync)** 本地文件同步逐实体流式编码与解码，保持 JSON 内容 ID、8 MiB 上限、gzip CRC/多成员校验与原子导入。合成基准显示峰值内存下降，但导出和导入 CPU 耗时增加；云端 transport 保持原路径。
+- **fix(search)** fuzz 发现的混合控制字符查询在控制字符处拆分词项，避免异常查询边界行为；新增 Store 与 Sync 稳健性 fuzz 回归语料。
+- **docs** 新增双语 README 演示、MCP 安装教程、四宿主配置示例、examples 与 FAQ。
+- **compatibility** CLI/MCP 固定七工具、数据库 Schema、同步格式与安装回滚契约保持兼容；新 verification receipt 摘要长度变化见上。DSH 已弃用，专项验收延用 0.5.0 的已知 SKIP；Windows 原生验收由本版 CI 执行。
+
 ## 0.5.0 — 2026-12-14（内部架构拆分，行为不变）
 
 - **release-validation** DSH 已于 2026-12-13 被 king 弃用；本版 DSH 专项验收因当前 Linux 环境禁止 \`unshare -Urn\` user namespace（\`/proc/self/uid_map: Operation not permitted\`）记录为已知跳过。Codex、Claude Code、Antigravity 三宿主验收通过。

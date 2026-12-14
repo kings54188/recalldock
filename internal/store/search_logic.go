@@ -204,6 +204,9 @@ func sanitizeFTSWithExplicitNOT(query, matchMode string) string {
 }
 
 func literalFTSQuery(query, separator string) string {
+	// FTS5's expression parser treats NUL as an end marker even inside a
+	// quoted phrase. Treat it as a token boundary before quoting user text.
+	query = strings.ReplaceAll(query, "\x00", " ")
 	words := strings.Fields(query)
 	kept := make([]string, 0, len(words))
 	for _, w := range words {

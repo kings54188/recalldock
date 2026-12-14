@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "recalldock_gateway": {
+      "command": "/absolute/path/to/recalldock",
+      "args": ["gateway", "serve", "--host", "claude-code"]
+    }
+  }
+}
