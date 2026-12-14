@@ -23,6 +23,9 @@ func cmdBackup(cfg store.Config) {
 		fatal(fmt.Errorf("backup requires an existing regular recalldock.db in the selected data directory"))
 		return
 	}
+	if shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)

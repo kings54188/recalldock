@@ -102,6 +102,7 @@ type fusedSearchCandidate struct {
 // keeping Search as the permanent flat compatibility path.
 func (s *Store) SearchDetailed(query string, opts SearchOptions) (*SearchResponse, error) {
 	started := time.Now()
+	rawQuery := query
 	query = NormalizeSearchQuery(query)
 	if strings.TrimSpace(query) == "" {
 		return nil, ErrQueryRequired
@@ -117,14 +118,14 @@ func (s *Store) SearchDetailed(query string, opts SearchOptions) (*SearchRespons
 	if opts.RawFTS {
 		strategy = SearchStrategyFlat
 	}
-	if hasFTSSyntax(query) && !opts.RawFTS {
+	if hasFTSSyntax(rawQuery) && !opts.RawFTS {
 		// Operator-shaped text must not pull unrelated descendants through a node term.
 		strategy = SearchStrategyFlat
 	}
-	positiveQuery := query
+	positiveQuery := rawQuery
 	var negativeClauses []string
 	if !opts.RawFTS {
-		if positiveClauses, negatives, ok := splitDefaultSearchClauses(query); ok {
+		if positiveClauses, negatives, ok := splitDefaultSearchClauses(rawQuery); ok {
 			positiveQuery = strings.Join(positiveClauses, " OR ")
 			negativeClauses = negatives
 		} else {
@@ -156,7 +157,7 @@ func (s *Store) SearchDetailed(query string, opts SearchOptions) (*SearchRespons
 	candidateOpts.MaxDepth = 0
 	candidateOpts.Trace = false
 
-	flatResults, err := s.search(query, candidateOpts)
+	flatResults, err := s.search(rawQuery, candidateOpts)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +167,7 @@ func (s *Store) SearchDetailed(query string, opts SearchOptions) (*SearchRespons
 	if opts.RootPath != "" && rawFlatCount == 0 {
 		probe := candidateOpts
 		probe.RootPath, probe.Limit = "", 1
-		if outside, probeErr := s.search(query, probe); probeErr == nil && len(outside) > 0 {
+		if outside, probeErr := s.search(rawQuery, probe); probeErr == nil && len(outside) > 0 {
 			pathFiltered = true
 		}
 	}
@@ -295,7 +296,7 @@ func (s *Store) SearchDetailed(query string, opts SearchOptions) (*SearchRespons
 			response.EmptyReason = "no_match"
 			if pathFiltered {
 				response.EmptyReason = "path_out_of_scope"
-			} else if optionsFiltered || filteredByOptionsProbe(s, query, opts) {
+			} else if optionsFiltered || filteredByOptionsProbe(s, rawQuery, opts) {
 				response.EmptyReason = "filtered_out"
 			}
 		} else if opts.TokenBudget > 0 {
@@ -316,7 +317,7 @@ func (s *Store) SearchDetailed(query string, opts SearchOptions) (*SearchRespons
 			}
 		}
 		if opts.ExplainEmpty {
-			response.EmptyExplanation, err = s.explainEmptySearch(query, filterOpts)
+			response.EmptyExplanation, err = s.explainEmptySearch(rawQuery, filterOpts)
 			if err != nil {
 				return nil, err
 			}
@@ -501,7 +502,7 @@ func filterAnyClauseTerms(results []SearchResult, clauses []string) []SearchResu
 	}
 	filtered := make([]SearchResult, 0, len(results))
 	for _, result := range results {
-		text := strings.ToLower(result.Title + "\n" + result.Content + "\n" + result.Abstract + "\n" + result.Overview + "\n" + derefString(result.TopicKey))
+		text := normalizeSearchText(result.Title + "\n" + result.Content + "\n" + result.Abstract + "\n" + result.Overview + "\n" + derefString(result.TopicKey))
 		for _, terms := range clauseTerms {
 			matched := true
 			for _, term := range terms {
@@ -522,7 +523,7 @@ func filterAnyClauseTerms(results []SearchResult, clauses []string) []SearchResu
 func filterAllQueryTerms(results []SearchResult, terms []string) []SearchResult {
 	filtered := make([]SearchResult, 0, len(results))
 	for _, result := range results {
-		text := strings.ToLower(result.Title + "\n" + result.Content + "\n" + result.Abstract + "\n" + result.Overview + "\n" + derefString(result.TopicKey))
+		text := normalizeSearchText(result.Title + "\n" + result.Content + "\n" + result.Abstract + "\n" + result.Overview + "\n" + derefString(result.TopicKey))
 		matched := true
 		for _, term := range terms {
 			if !containsSearchTerm(text, term) {
@@ -608,7 +609,7 @@ func (s *Store) findHierarchyNodes(query string, opts SearchOptions, maxDepth in
 			trace = append(trace, SearchTraceEntry{Stage: "hierarchy_nodes", Path: node.Path, Reason: "max_depth"})
 			continue
 		}
-		nodeText := strings.ToLower(node.Path + "\n" + node.Abstract + "\n" + node.Overview)
+		nodeText := normalizeSearchText(node.Path + "\n" + node.Abstract + "\n" + node.Overview)
 		if len(clauseGroups) > 0 {
 			matchedAny := false
 			for _, groups := range clauseGroups {
@@ -799,6 +800,16 @@ func scanSearchObservation(row rowScanner, extra ...any) (SearchResult, error) {
 	return result, err
 }
 
+func topicKeyExactMatch(topicKey *string, query string) bool {
+	if topicKey == nil || *topicKey == "" {
+		return false
+	}
+	if *topicKey == query {
+		return true
+	}
+	return strings.EqualFold(NormalizeSearchQuery(*topicKey), NormalizeSearchQuery(query))
+}
+
 func fuseSearchCandidates(query string, flat, hierarchy []SearchResult, hierarchyScores map[int64]float64) []fusedSearchCandidate {
 	byID := make(map[int64]*fusedSearchCandidate, len(flat)+len(hierarchy))
 	maxRank := 0.0
@@ -810,7 +821,7 @@ func fuseSearchCandidates(query string, flat, hierarchy []SearchResult, hierarch
 		maxNodeScore = math.Max(maxNodeScore, score)
 	}
 	for index, result := range flat {
-		if result.TopicKey != nil && *result.TopicKey == query {
+		if topicKeyExactMatch(result.TopicKey, query) {
 			result.ScoreSource = "topic_key_exact"
 		} else if result.ScoreSource == "" {
 			result.ScoreSource = "fts5_bm25"
@@ -878,7 +889,7 @@ func lexicalCoverage(query string, result SearchResult) (float64, int) {
 	if len(terms) == 0 {
 		return 0, 0
 	}
-	text := strings.ToLower(result.Title + "\n" + result.Content + "\n" +
+	text := normalizeSearchText(result.Title + "\n" + result.Content + "\n" +
 		result.Abstract + "\n" + result.Overview + "\n" + derefString(result.TopicKey))
 	matched := 0
 	for _, term := range terms {
@@ -1022,7 +1033,7 @@ func reciprocalRank(index int) float64 {
 // "test" matches "attested" inside a node overview and pulls in unrelated
 // descendants.
 func containsSearchTerm(text, term string) bool {
-	term = strings.ToLower(strings.TrimSpace(term))
+	term = normalizeSearchText(strings.TrimSpace(term))
 	if term == "" {
 		return false
 	}
@@ -1040,7 +1051,7 @@ func containsSearchTerm(text, term string) bool {
 		return strings.Contains(text, term)
 	}
 	for _, token := range strings.FieldsFunc(text, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		return isCJKRune(r) || (!unicode.IsLetter(r) && !unicode.IsDigit(r))
 	}) {
 		if token == term {
 			return true
@@ -1055,9 +1066,9 @@ func searchTerms(query string) []string {
 }
 
 func hierarchyTextScore(terms []string, path, abstract, overview string) float64 {
-	path = strings.ToLower(path)
-	abstract = strings.ToLower(abstract)
-	overview = strings.ToLower(overview)
+	path = normalizeSearchText(path)
+	abstract = normalizeSearchText(abstract)
+	overview = normalizeSearchText(overview)
 	score := 0.0
 	for _, term := range terms {
 		if containsSearchTerm(path, term) {

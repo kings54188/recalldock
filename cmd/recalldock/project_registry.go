@@ -62,6 +62,9 @@ func cmdProjectRegistry(cfg store.Config) {
 		fatal(errors.New("use projects create --name NAME; projects adopt --name LEGACY_NAME; projects bind ID --directory ABS_PATH; projects activate ID; projects delete --project ID --confirm"))
 		return
 	}
+	if (sub == "registry" || sub == "budget") && shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)

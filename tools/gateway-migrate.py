@@ -177,10 +177,11 @@ def locks(paths):
                 os.close(directory)
 
 
-def rollback_receipt(backup):
+def rollback_receipt(backup, home=None):
     # Plans may select arbitrary absolute paths, including custom install roots.
     # Anchor the exact approved record outside the supplied backup tree.
-    receipt = Path.home().resolve() / '.local/state/recalldock/rollback-receipts' / digest(os.fsencode(backup))
+    base_home = Path(home).resolve() if home is not None else Path.home().resolve()
+    receipt = base_home / '.local/state/recalldock/rollback-receipts' / digest(os.fsencode(backup))
     validate_parent(receipt)
     if receipt.is_relative_to(backup):
         raise ValueError('backup overlaps rollback receipts')
@@ -198,17 +199,20 @@ def read_backup(path):
         return f.read()
 
 
-def rollback_preflight(backup):
+def rollback_preflight(backup, home=None):
     raw = read_backup(backup / 'rollback.json')
     record = json.loads(raw)
-    receipt = rollback_receipt(backup)
+    receipt = rollback_receipt(backup, home=home)
     if backup.is_symlink() or not backup.is_dir():
         raise ValueError('rollback backup must be a real directory')
     backup_info = backup.lstat()
     if backup_info.st_uid != os.geteuid() or backup_info.st_mode & 0o077:
         raise ValueError('rollback backup directory must be private and owned by the current user')
     if not receipt.exists() and not receipt.is_symlink():
-        raise ValueError('rollback refused: no apply-time receipt; legacy backups require manual review')
+        raise ValueError(
+            f'rollback refused: no apply-time receipt; legacy backups require manual review '
+            f'(inspect {backup / "rollback.json"} and {backup}/*.original before restoring manually)'
+        )
     receipt_info = receipt.lstat()
     if not stat.S_ISREG(receipt_info.st_mode) or stat.S_IMODE(receipt_info.st_mode) != 0o600 or receipt_info.st_uid != os.geteuid():
         raise ValueError('rollback receipt is missing or unsafe; automatic rollback refused')
@@ -221,8 +225,8 @@ def rollback_preflight(backup):
     return record
 
 
-def rollback_locked(backup, locked_paths=None):
-    record = rollback_preflight(backup)
+def rollback_locked(backup, locked_paths=None, home=None):
+    record = rollback_preflight(backup, home=home)
     if locked_paths is not None and locked_paths != [Path(item['path']) for item in record['files']]:
         raise ValueError('rollback targets changed while locking')
     originals = {}
@@ -261,21 +265,21 @@ def rollback_locked(backup, locked_paths=None):
     print(json.dumps(result))
 
 
-def rollback(backup):
-    record = rollback_preflight(backup)
+def rollback(backup, home=None):
+    record = rollback_preflight(backup, home=home)
     paths = [Path(item['path']) for item in record['files']]
     with locks(paths):
-        rollback_locked(backup, paths)
+        rollback_locked(backup, paths, home=home)
 
 
-def apply_locked(prepared, backup):
+def apply_locked(prepared, backup, home=None):
     # Reconcile under the shared lock before creating the rollback point.
     for entry, before, _, _ in prepared:
         current, _ = state(Path(entry['path']))
         if not same_state(current, before):
             raise ValueError('concurrent edit: ' + entry['path'])
     validate_parent(backup / 'rollback.json')
-    receipt = rollback_receipt(backup)
+    receipt = rollback_receipt(backup, home=home)
     backup.mkdir(mode=0o700, exist_ok=False)
     records = []
     for i, (entry, before, body, after) in enumerate(prepared):

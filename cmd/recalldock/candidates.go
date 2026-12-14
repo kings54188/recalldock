@@ -103,6 +103,9 @@ func cmdCandidates(cfg store.Config) {
 		fatal(errors.New("operator decision requires --expected SNAPSHOT_SHA256 --reason TEXT"))
 		return
 	}
+	if (sub == "list" || sub == "show") && shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)

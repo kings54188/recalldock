@@ -378,6 +378,15 @@ def print_human_plan(preview, hosts, backup_dir=None):
         print(f'  note: {note}')
 
 
+def format_rollback_command(home: Path, backup: Path, current_home: Path | None = None) -> str:
+    caller_home = (current_home if current_home is not None else Path.home()).resolve()
+    target_home = home.resolve()
+    if target_home != caller_home:
+        launcher = shlex.quote(str(target_home / '.local/bin/recalldock'))
+        return f"{launcher} setup --rollback --home {shlex.quote(str(target_home))} --backup {shlex.quote(str(backup))}"
+    return f"~/.local/bin/recalldock setup --rollback --backup {shlex.quote(str(backup))}"
+
+
 def main():
     prog = os.environ.get('RECALLDOCK_SETUP_PROG') or None
     parser = argparse.ArgumentParser(prog=prog, description=__doc__)
@@ -392,9 +401,12 @@ def main():
     parser.add_argument('--rollback', action='store_true')
     a = parser.parse_args()
     if a.rollback:
-        if a.apply or a.interactive or a.release or a.home or a.data_dir or a.host or a.expected_sha256 or not a.backup or not a.backup.is_absolute():
-            parser.error('--rollback requires only absolute --backup')
-        m.rollback(a.backup)
+        if a.apply or a.interactive or a.release or a.data_dir or a.host or a.expected_sha256 or not a.backup or not a.backup.is_absolute():
+            parser.error('--rollback requires absolute --backup (and optional --home)')
+        if a.home is not None:
+            if not a.home.is_absolute() or not a.home.is_dir() or a.home.resolve() != a.home:
+                raise ValueError('home must be an existing absolute real directory')
+        m.rollback(a.backup, home=a.home)
         return
     if a.release is None:
         candidate = Path(__file__).resolve().parents[1]
@@ -455,14 +467,19 @@ def main():
             if before['sha256'] != entry['expected_sha256'] or before['mode'] != entry['expected_mode']:
                 raise ValueError('configuration changed since preview')
             prepared.append((entry, before, body, m.render(entry, body)))
-        m.apply_locked(prepared, a.backup)
+        m.apply_locked(prepared, a.backup, home=a.home)
     if a.interactive:
-        print(f"Rollback command:\n  ~/.local/bin/recalldock setup --rollback --backup {shlex.quote(str(a.backup))}")
+        print(f"Rollback command:\n  {format_rollback_command(a.home, a.backup)}")
 
 
 if __name__ == '__main__':
     try:
         main()
     except (ValueError, OSError, KeyError, TypeError) as error:
-        print('install refused: ' + str(error), file=sys.stderr)
+        message = str(error)
+        prefix = 'rollback refused: ' if '--rollback' in sys.argv[1:] else 'install refused: '
+        if message.startswith(prefix):
+            print(message, file=sys.stderr)
+        else:
+            print(prefix + message, file=sys.stderr)
         sys.exit(1)

@@ -4,11 +4,20 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"recalldock.local/recalldock/internal/diagnostic"
 	"recalldock.local/recalldock/internal/store"
 )
+
+func shouldOpenStoreReadOnly(cfg store.Config) bool {
+	if cfg.RequireExisting {
+		return true
+	}
+	_, err := os.Lstat(filepath.Join(cfg.DataDir, "recalldock.db"))
+	return err == nil
+}
 
 func cmdDoctor(cfg store.Config) {
 	if len(os.Args) > 2 && os.Args[2] == "locks" {
@@ -85,8 +94,16 @@ func cmdDoctor(cfg store.Config) {
 			return
 		}
 	}
+	if shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
+		if jsonOut {
+			writeDoctorJSON(diagnostic.ErrorReport(project, err))
+			exitFunc(1)
+			return
+		}
 		fatal(err)
 		return
 	}
@@ -179,6 +196,9 @@ func cmdDoctorRepair(cfg store.Config) {
 		return
 	}
 
+	if mode != diagnostic.RepairModeApply && shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)

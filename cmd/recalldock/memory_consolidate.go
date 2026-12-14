@@ -103,6 +103,9 @@ func cmdMemorySources(cfg store.Config) {
 		return
 	}
 	asJSON := options.Flags["--json"]
+	if shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)

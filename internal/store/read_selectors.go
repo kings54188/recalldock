@@ -51,6 +51,8 @@ func (s *Store) ValidateObservationType(typ, project string) error {
 
 func NormalizeSearchQuery(query string) string { return norm.NFKC.String(query) }
 
+func normalizeSearchText(text string) string { return strings.ToLower(norm.NFKC.String(text)) }
+
 func NormalizeSearchOptions(opts *SearchOptions) error {
 	switch opts.MatchMode {
 	case "", "all", "any":

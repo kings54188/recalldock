@@ -12,6 +12,7 @@ import (
 	"recalldock.local/recalldock/internal/guard"
 	"recalldock.local/recalldock/internal/opsstore"
 	"recalldock.local/recalldock/internal/privacy"
+	"recalldock.local/recalldock/internal/privatefs"
 	"recalldock.local/recalldock/internal/rabm"
 	"recalldock.local/recalldock/internal/store"
 	"recalldock.local/recalldock/internal/workcapture"
@@ -48,8 +49,9 @@ type RuntimeGCReport struct {
 }
 
 type GuardsDoctorReport struct {
-	Status            string                  `json:"status"` // ok | degraded | warning
+	Status            string                  `json:"status"` // ok | degraded | warning | error
 	DataDir           string                  `json:"data_dir"`
+	StorageError      string                  `json:"storage_error,omitempty"`
 	ConfigFilePath    string                  `json:"config_file_path"`
 	ConfigFilePresent bool                    `json:"config_file_present"`
 	MasterEnabled     bool                    `json:"master_enabled"`
@@ -139,9 +141,12 @@ func cmdDoctorGuards(cfg store.Config, args []string) {
 			return
 		}
 		fmt.Println(string(b))
-		return
+	} else {
+		renderGuardsDoctorText(rep)
 	}
-	renderGuardsDoctorText(rep)
+	if rep.Status == "error" {
+		exitFunc(1)
+	}
 }
 
 func buildGuardsDoctorReport(cfg store.Config, root, lane, hostFilter string) GuardsDoctorReport {
@@ -154,6 +159,31 @@ func buildGuardsDoctorReport(cfg store.Config, root, lane, hostFilter string) Gu
 	overall := "ok"
 	if eff.ConfigLoadError != "" {
 		overall = "warning"
+	}
+	storageError := ""
+	hasStoreDB := false
+	for _, dbName := range []string{"operations.db", "recalldock.db"} {
+		if _, statErr := os.Lstat(filepath.Join(cfg.DataDir, dbName)); statErr == nil {
+			hasStoreDB = true
+			break
+		}
+	}
+	if hasStoreDB {
+		if resolvedDir, dirErr := privatefs.DataDir(cfg.DataDir, false); dirErr != nil {
+			storageError = dirErr.Error()
+			overall = "error"
+		} else {
+			for _, dbName := range []string{"operations.db", "recalldock.db"} {
+				dbFile := filepath.Join(resolvedDir, dbName)
+				if _, statErr := os.Lstat(dbFile); statErr == nil {
+					if permErr := privatefs.SQLiteFiles(dbFile, false); permErr != nil {
+						storageError = permErr.Error()
+						overall = "error"
+						break
+					}
+				}
+			}
+		}
 	}
 
 	var mods []ModuleDiagnostic
@@ -272,10 +302,21 @@ func buildGuardsDoctorReport(cfg store.Config, root, lane, hostFilter string) Gu
 		}
 		opsFile := filepath.Join(cfg.DataDir, "operations.db")
 		var ops *opsstore.Store
+		var opsErr error
 		if _, err := os.Lstat(opsFile); err == nil {
-			ops, _ = opsstore.Open(cfg.DataDir, false)
+			ops, opsErr = opsstore.Open(cfg.DataDir, false)
 		}
-		if ops != nil {
+		if opsErr != nil {
+			st.EnrollmentReason = "OPERATIONS_DB_UNAVAILABLE"
+			st.Warnings = append(st.Warnings, continuity.DiagnosticWarning{
+				Code:    "OPERATIONS_DB_UNAVAILABLE",
+				Message: opsErr.Error(),
+			})
+			if storageError == "" {
+				storageError = opsErr.Error()
+			}
+			overall = "error"
+		} else if ops != nil {
 			sc, enrolled := continuity.ResolveScopeEnrollment(ops, "", "", cleanRoot, lane, false)
 			enrolled = enrolled && strings.TrimSpace(lane) != ""
 			st.EnrolledContinuity = enrolled
@@ -326,6 +367,7 @@ func buildGuardsDoctorReport(cfg store.Config, root, lane, hostFilter string) Gu
 	return GuardsDoctorReport{
 		Status:            overall,
 		DataDir:           cfg.DataDir,
+		StorageError:      storageError,
 		ConfigFilePath:    eff.ConfigFilePath,
 		ConfigFilePresent: eff.ConfigFilePresent,
 		MasterEnabled:     eff.MasterEnabled,
@@ -340,6 +382,9 @@ func buildGuardsDoctorReport(cfg store.Config, root, lane, hostFilter string) Gu
 func renderGuardsDoctorText(rep GuardsDoctorReport) {
 	fmt.Printf("RecallDock Guards Doctor: %s\n", rep.Status)
 	fmt.Printf("DataDir: %s\n", rep.DataDir)
+	if rep.StorageError != "" {
+		fmt.Printf("Storage Error: %s\n", rep.StorageError)
+	}
 	fmt.Printf("Config:  %s (present=%v, master_enabled=%v, source=%s)\n\n", rep.ConfigFilePath, rep.ConfigFilePresent, rep.MasterEnabled, rep.MasterSource)
 
 	fmt.Println("Modules:")

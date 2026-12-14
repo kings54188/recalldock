@@ -60,6 +60,9 @@ func cmdMemorySimilar(cfg store.Config) {
 		fatal(errors.New("memory similar requires --project PROJECT (explicit history scan)"))
 		return
 	}
+	if shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)

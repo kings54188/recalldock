@@ -329,6 +329,9 @@ func cmdCloudUpgradeDoctor(cfg store.Config) {
 		return
 	}
 
+	if shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)
@@ -450,6 +453,9 @@ func cmdCloudUpgradeRepair(cfg store.Config) {
 		return
 	}
 	apply := hasCloudUpgradeFlag(os.Args[4:], "--apply")
+	if !apply && shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)
@@ -573,6 +579,9 @@ func cmdCloudUpgradeStatus(cfg store.Config) {
 		fmt.Fprintln(os.Stderr, "error: --project is required")
 		exitFunc(1)
 		return
+	}
+	if shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
 	}
 	s, err := storeNew(cfg)
 	if err != nil {
@@ -703,6 +712,9 @@ func cmdCloudStatus(cfg store.Config) {
 func printCloudStatusSyncDiagnostic(cfg store.Config) {
 	if _, err := os.Stat(filepath.Join(cfg.DataDir, "recalldock.db")); err != nil {
 		return
+	}
+	if shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
 	}
 	s, err := storeNew(cfg)
 	if err != nil {

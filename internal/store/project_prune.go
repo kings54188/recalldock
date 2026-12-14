@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"os"
@@ -13,10 +14,7 @@ func (s *Store) PruneMissingRegisteredProject(id string, apply bool) error {
 	if !project.IsProjectID(id) {
 		return errors.New("exact registered project ID required")
 	}
-	return s.withTx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`UPDATE project_identities SET name=name WHERE id=?`, id); err != nil {
-			return err
-		}
+	check := func(tx *sql.Tx) error {
 		var count int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM project_identities WHERE id=?`, id).Scan(&count); err != nil {
 			return err
@@ -57,8 +55,22 @@ func (s *Store) PruneMissingRegisteredProject(id string, apply bool) error {
 				return errors.New("bound root exists or cannot be verified missing")
 			}
 		}
-		if !apply {
-			return nil
+		return nil
+	}
+	if !apply {
+		tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		return check(tx)
+	}
+	return s.withTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`UPDATE project_identities SET name=name WHERE id=?`, id); err != nil {
+			return err
+		}
+		if err := check(tx); err != nil {
+			return err
 		}
 		for _, q := range []string{`DELETE FROM user_prompts WHERE project=?`, `DELETE FROM sessions WHERE project=?`, `DELETE FROM read_budgets WHERE project=?`, `DELETE FROM project_aliases WHERE project_id=?`, `DELETE FROM project_bindings WHERE project_id=?`, `DELETE FROM project_identities WHERE id=?`} {
 			if _, err := tx.Exec(q, id); err != nil {

@@ -1241,6 +1241,10 @@ func cmdReview(cfg store.Config) {
 		fatal(err)
 		return
 	}
+	sub := os.Args[2]
+	if (sub == "list" || sub == "dependencies" || sub == "resource-dependencies") && shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)
@@ -1956,9 +1960,13 @@ func cmdTimeline(cfg store.Config) {
 		return
 	}
 
+	if shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)
+		return
 	}
 	defer s.Close()
 
@@ -2013,6 +2021,9 @@ func cmdContext(cfg store.Config) {
 		fatal(err)
 		return
 	}
+	if shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)
@@ -2053,6 +2064,9 @@ func cmdStats(cfg store.Config) {
 	if err != nil {
 		fatal(err)
 		return
+	}
+	if shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
 	}
 	s, err := storeNew(cfg)
 	if err != nil {
@@ -2113,9 +2127,13 @@ func cmdExport(cfg store.Config) {
 	}
 	projectFilter := options.Values["--project"]
 
+	if shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)
+		return
 	}
 	defer s.Close()
 
@@ -2215,9 +2233,13 @@ func cmdSync(cfg store.Config) {
 
 	syncDir := ".recalldock"
 
+	if doStatus && shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)
+		return
 	}
 	defer s.Close()
 
@@ -2433,6 +2455,9 @@ func cmdSyncCleanup(cfg store.Config) {
 		return
 	}
 
+	if !apply && shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)
@@ -2680,9 +2705,13 @@ func cmdObsidianExport(cfg store.Config) {
 		exportCfg.Since = sinceTime
 	}
 
+	if shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)
+		return
 	}
 	defer s.Close()
 
@@ -2852,6 +2881,9 @@ func cmdCurrentHandshake(cfg store.Config) {
 		return
 	}
 
+	if shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)
@@ -2946,6 +2978,9 @@ func cmdProjectsList(cfg store.Config) {
 	if err != nil {
 		fatal(err)
 		return
+	}
+	if shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
 	}
 	s, err := storeNew(cfg)
 	if err != nil {
@@ -3181,6 +3216,9 @@ func cmdProjectsConsolidate(cfg store.Config) {
 		return
 	}
 
+	if !apply && shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)
@@ -3250,9 +3288,13 @@ func cmdProjectsConsolidateDiscovery(cfg store.Config) {
 		}
 	}
 
+	if shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)
+		return
 	}
 	defer s.Close()
 
@@ -3486,6 +3528,9 @@ func cmdProjectsPrune(cfg store.Config) {
 			fatal(errors.New("--project and --all are mutually exclusive"))
 			return
 		}
+		if !apply && shouldOpenStoreReadOnly(cfg) {
+			cfg.ReadOnly = true
+		}
 		s, err := storeNew(cfg)
 		if err != nil {
 			fatal(err)
@@ -3504,9 +3549,13 @@ func cmdProjectsPrune(cfg store.Config) {
 		return
 	}
 
+	if dryRun && shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)
+		return
 	}
 	defer s.Close()
 

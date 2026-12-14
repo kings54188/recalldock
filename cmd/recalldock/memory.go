@@ -172,6 +172,9 @@ func cmdMemory(cfg store.Config) {
 			return
 		}
 	}
+	if (sub == "show" || sub == "history" || sub == "version") && shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)
@@ -260,6 +263,9 @@ func cmdMemoryCooldown(cfg store.Config) {
 	if !all && project == "" {
 		fatal(errors.New("memory cooldown requires --project PROJECT or --all"))
 		return
+	}
+	if dryRun && shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
 	}
 	s, err := storeNew(cfg)
 	if err != nil {

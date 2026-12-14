@@ -925,6 +925,7 @@ type Config struct {
 	SQLiteBusyTimeout    time.Duration
 	DataDir              string
 	RequireExisting      bool
+	ReadOnly             bool
 	ExpectedStoreID      string
 	MaxObservationLength int
 	MaxContextResults    int
@@ -1109,7 +1110,9 @@ func New(cfg Config) (*Store, error) {
 	if !filepath.IsAbs(cfg.DataDir) {
 		return nil, fmt.Errorf("recalldock: data directory must be an absolute path, got %q — set RECALLDOCK_DATA_DIR or ensure your home directory is resolvable", cfg.DataDir)
 	}
-	if cfg.RequireExisting {
+	requireExisting := cfg.RequireExisting || cfg.ReadOnly
+	writePerm := !cfg.ReadOnly
+	if requireExisting {
 		info, err := os.Lstat(filepath.Join(cfg.DataDir, "recalldock.db"))
 		if errors.Is(err, os.ErrNotExist) || err == nil && info.Mode().IsRegular() && info.Size() == 0 {
 			return nil, ErrStoreNotInitialized
@@ -1120,13 +1123,13 @@ func New(cfg Config) (*Store, error) {
 	} else if err := os.MkdirAll(cfg.DataDir, 0700); err != nil {
 		return nil, fmt.Errorf("recalldock: create data dir: %w", err)
 	}
-	dir, err := privatefs.DataDir(cfg.DataDir, true)
+	dir, err := privatefs.DataDir(cfg.DataDir, writePerm)
 	if err != nil {
 		return nil, fmt.Errorf("recalldock: %w", err)
 	}
 	cfg.DataDir = normalizePath(dir)
 	dbPath := filepath.Join(cfg.DataDir, "recalldock.db")
-	if err := privatefs.SQLiteFiles(dbPath, true); err != nil {
+	if err := privatefs.SQLiteFiles(dbPath, writePerm); err != nil {
 		return nil, fmt.Errorf("recalldock: %w", err)
 	}
 	// _txlock=immediate matches internal/opsstore so both databases open
@@ -1134,7 +1137,9 @@ func New(cfg Config) (*Store, error) {
 	// writes must upgrade to a write lock, and SQLite does not retry that
 	// upgrade when another writer is active, so busy_timeout never covers it.
 	mode := "rwc"
-	if cfg.RequireExisting {
+	if cfg.ReadOnly {
+		mode = "ro"
+	} else if requireExisting {
 		mode = "rw"
 	}
 	dsn := sqliteFileURI(dbPath, "mode="+mode+"&_txlock=immediate")
@@ -1161,9 +1166,15 @@ func New(cfg Config) (*Store, error) {
 	pragmas := []string{
 		// Install the busy handler before journal mode can contend with another opener.
 		fmt.Sprintf("PRAGMA busy_timeout = %d", busyTimeout.Milliseconds()),
-		"PRAGMA journal_mode = WAL",
-		"PRAGMA synchronous = NORMAL",
 		"PRAGMA foreign_keys = ON",
+	}
+	if !cfg.ReadOnly {
+		pragmas = []string{
+			fmt.Sprintf("PRAGMA busy_timeout = %d", busyTimeout.Milliseconds()),
+			"PRAGMA journal_mode = WAL",
+			"PRAGMA synchronous = NORMAL",
+			"PRAGMA foreign_keys = ON",
+		}
 	}
 	for _, p := range pragmas {
 		if _, err := db.Exec(p); err != nil {
@@ -1171,18 +1182,22 @@ func New(cfg Config) (*Store, error) {
 		}
 	}
 	s := &Store{db: db, cfg: cfg, hooks: defaultStoreHooks()}
-	if err := s.migrate(); err != nil {
-		return nil, fmt.Errorf("recalldock: migration: %w", err)
+	if !cfg.ReadOnly {
+		if err := s.migrate(); err != nil {
+			return nil, fmt.Errorf("recalldock: migration: %w", err)
+		}
 	}
 	if err := s.verifyExpectedStoreID(); err != nil {
 		return nil, err
 	}
-	if err := s.repairEnrolledProjectSyncMutations(); err != nil {
-		return nil, fmt.Errorf("recalldock: repair enrolled sync journal: %w", err)
+	if !cfg.ReadOnly {
+		if err := s.repairEnrolledProjectSyncMutations(); err != nil {
+			return nil, fmt.Errorf("recalldock: repair enrolled sync journal: %w", err)
+		}
 	}
 
 	// The first migration can create both WAL sidecars.
-	if err := privatefs.SQLiteFiles(dbPath, true); err != nil {
+	if err := privatefs.SQLiteFiles(dbPath, writePerm); err != nil {
 		return nil, fmt.Errorf("recalldock: %w", err)
 	}
 	initialized = true
@@ -1242,6 +1257,11 @@ func newWithoutRepair(cfg Config) (*Store, error) {
 
 func (s *Store) Close() error {
 	return s.db.Close()
+}
+
+// DataDirectory returns the canonical data directory of this store.
+func (s *Store) DataDirectory() string {
+	return s.cfg.DataDir
 }
 
 func canonicalDataDir(path string) string {
@@ -1684,6 +1704,13 @@ func (s *Store) migrate() error {
 		return err
 	}
 
+	var existingNonASCIIIdxSQL string
+	if err := s.db.QueryRow(`SELECT ifnull(sql, '') FROM sqlite_master WHERE type='index' AND name='idx_obs_non_ascii'`).Scan(&existingNonASCIIIdxSQL); err == nil && existingNonASCIIIdxSQL != "" && !strings.Contains(existingNonASCIIIdxSQL, "(deleted_at, archived_at)") {
+		if _, err := s.execHook(s.db, `DROP INDEX IF EXISTS idx_obs_non_ascii`); err != nil {
+			return err
+		}
+	}
+
 	if _, err := s.execHook(s.db, `
 		CREATE INDEX IF NOT EXISTS idx_obs_scope ON observations(scope);
 		CREATE INDEX IF NOT EXISTS idx_obs_memory_class ON observations(memory_class, project, scope, updated_at DESC);
@@ -1691,6 +1718,11 @@ func (s *Store) migrate() error {
 		CREATE INDEX IF NOT EXISTS idx_obs_sync_id ON observations(sync_id);
 		CREATE INDEX IF NOT EXISTS idx_obs_topic ON observations(topic_key, project, scope, updated_at DESC);
 		CREATE INDEX IF NOT EXISTS idx_obs_deleted ON observations(deleted_at);
+		CREATE INDEX IF NOT EXISTS idx_obs_non_ascii ON observations(deleted_at, archived_at)
+			WHERE deleted_at IS NULL AND archived_at IS NULL
+				AND (length(CAST(title AS BLOB)) > length(title)
+					OR length(CAST(content AS BLOB)) > length(content)
+					OR length(CAST(ifnull(topic_key, '') AS BLOB)) > length(ifnull(topic_key, '')));
 		CREATE INDEX IF NOT EXISTS idx_obs_dedupe ON observations(normalized_hash, project, scope, type, title, created_at DESC);
 		CREATE INDEX IF NOT EXISTS idx_prompts_sync_id ON user_prompts(sync_id);
 		CREATE INDEX IF NOT EXISTS idx_prompt_tombstones_project ON prompt_tombstones(project, deleted_at DESC);
@@ -4599,7 +4631,30 @@ func (s *Store) SearchPreview(query string, opts SearchOptions) ([]SearchResult,
 	return s.search(query, opts)
 }
 
+func hasLiteralSearchTerms(query string) bool {
+	effective := query
+	if pos, _, hasNOT := splitExplicitNOTClauses(query); hasNOT {
+		effective = pos
+	}
+	terms, _ := literalQueryTerms(effective)
+	return len(terms) > 0
+}
+
+func (s *Store) hasNonASCIIObservations() bool {
+	var exists int
+	err := s.db.QueryRow(`
+		SELECT 1 FROM observations
+		WHERE deleted_at IS NULL AND archived_at IS NULL
+			AND (length(CAST(title AS BLOB)) > length(title)
+				OR length(CAST(content AS BLOB)) > length(content)
+				OR length(CAST(ifnull(topic_key, '') AS BLOB)) > length(ifnull(topic_key, '')))
+		LIMIT 1
+	`).Scan(&exists)
+	return err == nil && exists == 1
+}
+
 func (s *Store) search(query string, opts SearchOptions) ([]SearchResult, error) {
+	rawQuery := query
 	query = NormalizeSearchQuery(query)
 	if strings.TrimSpace(query) == "" {
 		return nil, ErrQueryRequired
@@ -4620,8 +4675,18 @@ func (s *Store) search(query string, opts SearchOptions) ([]SearchResult, error)
 	if limit > s.cfg.MaxSearchResults {
 		limit = s.cfg.MaxSearchResults
 	}
-	if containsCJK(query) && !opts.RawFTS {
-		return s.searchCJKRanked(query, opts, limit)
+	queryChangedByNFKC := rawQuery != query
+	if !opts.RawFTS && (containsCJK(query) || (queryChangedByNFKC && hasLiteralSearchTerms(rawQuery))) {
+		return s.searchCJKRanked(rawQuery, opts, limit)
+	}
+
+	offset := maxSearchOffset(opts.Offset)
+	supplementNFKC := !opts.RawFTS && hasLiteralSearchTerms(rawQuery) && s.hasNonASCIIObservations()
+	fetchLimit := limit
+	sqlOffset := offset
+	if supplementNFKC && offset > 0 {
+		fetchLimit = limit + offset
+		sqlOffset = 0
 	}
 
 	var directResults []SearchResult
@@ -4656,7 +4721,7 @@ func (s *Store) search(query string, opts SearchOptions) ([]SearchResult, error)
 			tkSQL += " AND stale_at IS NULL AND summary_state != 'stale' AND " + validObservationSourcesSQL("observations")
 		}
 		tkSQL += " ORDER BY pinned DESC, last_recall_at DESC, created_at DESC, id DESC LIMIT ? OFFSET ?"
-		tkArgs = append(tkArgs, limit, maxSearchOffset(opts.Offset))
+		tkArgs = append(tkArgs, fetchLimit, sqlOffset)
 
 		tkRows, err := s.queryItHook(s.db, tkSQL, tkArgs...)
 		if err == nil {
@@ -4685,18 +4750,18 @@ func (s *Store) search(query string, opts SearchOptions) ([]SearchResult, error)
 	// silently degrade into AND. Explicit uppercase `NOT` excludes matching
 	// documents rather than requiring the literal token "NOT".
 	var ftsQuery string
-	_, hasExplicitOR := splitExplicitORClauses(query)
-	_, _, hasExplicitNOT := splitExplicitNOTClauses(query)
+	_, hasExplicitOR := splitExplicitORClauses(rawQuery)
+	_, negClauses, hasExplicitNOT := splitExplicitNOTClauses(rawQuery)
 	if opts.RawFTS {
 		ftsQuery = query
 	} else if hasExplicitNOT {
-		ftsQuery = sanitizeFTSWithExplicitNOT(query, opts.MatchMode)
+		ftsQuery = sanitizeFTSWithExplicitNOT(rawQuery, opts.MatchMode)
 	} else if opts.MatchMode == "any" {
-		ftsQuery = sanitizeFTSCandidates(query)
+		ftsQuery = sanitizeFTSCandidates(rawQuery)
 	} else if hasExplicitOR {
-		ftsQuery = sanitizeFTSWithExplicitOR(query)
+		ftsQuery = sanitizeFTSWithExplicitOR(rawQuery)
 	} else {
-		ftsQuery = sanitizeFTS(query)
+		ftsQuery = sanitizeFTS(rawQuery)
 	}
 	if !opts.RawFTS && strings.TrimSpace(ftsQuery) == "" {
 		// The query was only quotes and separators, so sanitising left nothing to
@@ -4741,8 +4806,12 @@ func (s *Store) search(query string, opts SearchOptions) ([]SearchResult, error)
 	if !opts.IncludeStale {
 		sqlQ += " AND o.stale_at IS NULL AND o.summary_state != 'stale' AND " + validObservationSourcesSQL("o")
 	}
+	sqlLimit := fetchLimit
+	if hasExplicitNOT && !opts.RawFTS && sqlLimit < s.cfg.MaxSearchResults {
+		sqlLimit = s.cfg.MaxSearchResults
+	}
 	sqlQ += " ORDER BY bm25(observations_fts,3.0,1.0,0.0,0.0,0.0,2.0), o.pinned DESC, o.last_recall_at DESC, o.created_at DESC, o.id DESC LIMIT ? OFFSET ?"
-	args = append(args, limit, maxSearchOffset(opts.Offset))
+	args = append(args, sqlLimit, sqlOffset)
 
 	rows, err := s.queryItHook(s.db, sqlQ, args...)
 	if err != nil {
@@ -4750,13 +4819,7 @@ func (s *Store) search(query string, opts SearchOptions) ([]SearchResult, error)
 	}
 	defer rows.Close()
 
-	seen := make(map[int64]bool)
-	for _, dr := range directResults {
-		seen[dr.ID] = true
-	}
-
-	var results []SearchResult
-	results = append(results, directResults...)
+	var ftsResults []SearchResult
 	for rows.Next() {
 		var sr SearchResult
 		if err := rows.Scan(
@@ -4770,11 +4833,11 @@ func (s *Store) search(query string, opts SearchOptions) ([]SearchResult, error)
 		); err != nil {
 			return nil, err
 		}
-		if !seen[sr.ID] {
-			sr.ScoreSource = "fts5_bm25"
-			results = append(results, sr)
-			seen[sr.ID] = true
+		if hasExplicitNOT && !opts.RawFTS && matchesAnyExcludedClause(sr.Observation, negClauses) {
+			continue
 		}
+		sr.ScoreSource = "fts5_bm25"
+		ftsResults = append(ftsResults, sr)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, searchQueryError(err, opts.RawFTS)
@@ -4783,18 +4846,85 @@ func (s *Store) search(query string, opts SearchOptions) ([]SearchResult, error)
 		return nil, err
 	}
 
-	if !opts.RawFTS && opts.MatchMode != "any" && !hasExplicitOR && !hasExplicitNOT && len(results) < limit {
-		fallback, err := s.searchSubstringFallback(query, opts, limit-len(results), seen)
+	seen := make(map[int64]bool, len(directResults)+len(ftsResults))
+	results := make([]SearchResult, 0, len(directResults)+len(ftsResults))
+	for _, dr := range directResults {
+		if !seen[dr.ID] {
+			results = append(results, dr)
+			seen[dr.ID] = true
+		}
+	}
+
+	// Plain ASCII queries bypass observations_cjk_fts unless supplemented here;
+	// rows with fullwidth ASCII or compatibility characters (e.g. ＡＰＩ, ㎡, ①)
+	// are normalized in observations_cjk_fts, not SQLite's unicode61 main table.
+	// Use observations_cjk_fts as the primary BM25 scale when present so ASCII
+	// and NFKC rows are ranked on the same IDF corpus, then append unseen
+	// observations_fts matches (e.g. type/project/scope column hits) without
+	// letting cross-table IDF skew displace higher-ranked NFKC matches.
+	if supplementNFKC {
+		nfkcOpts := opts
+		nfkcOpts.Offset = 0
+		nfkcResults, err := s.searchCJKRanked(rawQuery, nfkcOpts, fetchLimit)
+		if err != nil {
+			return nil, err
+		}
+		worstNFKCRank := 0.0
+		hasNFKCRank := false
+		for _, nr := range nfkcResults {
+			if !hasNFKCRank || nr.Rank > worstNFKCRank {
+				worstNFKCRank = nr.Rank
+				hasNFKCRank = true
+			}
+			if !seen[nr.ID] {
+				results = append(results, nr)
+				seen[nr.ID] = true
+			}
+		}
+		for _, sr := range ftsResults {
+			if seen[sr.ID] {
+				continue
+			}
+			if hasNFKCRank && len(nfkcResults) >= fetchLimit && sr.Rank < worstNFKCRank {
+				continue
+			}
+			if hasNFKCRank && sr.Rank < worstNFKCRank {
+				sr.Rank = worstNFKCRank + 1e-6
+			}
+			results = append(results, sr)
+			seen[sr.ID] = true
+		}
+	} else {
+		for _, sr := range ftsResults {
+			if !seen[sr.ID] {
+				results = append(results, sr)
+				seen[sr.ID] = true
+			}
+		}
+	}
+
+	if !opts.RawFTS && opts.MatchMode != "any" && !hasExplicitOR && !hasExplicitNOT && len(results) < fetchLimit {
+		fallbackOpts := opts
+		if supplementNFKC && offset > 0 {
+			fallbackOpts.Offset = 0
+		}
+		fallback, err := s.searchSubstringFallback(query, fallbackOpts, fetchLimit-len(results), seen)
 		if err != nil {
 			return nil, fmt.Errorf("search substring fallback: %w", err)
 		}
 		results = append(results, fallback...)
 	}
 
+	orderSearchResultsByRecall(results)
+	if supplementNFKC && offset > 0 {
+		if offset >= len(results) {
+			return nil, nil
+		}
+		results = results[offset:]
+	}
 	if len(results) > limit {
 		results = results[:limit]
 	}
-	orderSearchResultsByRecall(results)
 	return results, nil
 }
 
@@ -5541,6 +5671,13 @@ func (s *Store) RecordSyncedChunkForTarget(targetKey, chunkID string) error {
 
 func (s *Store) GetSyncState(targetKey string) (*SyncState, error) {
 	targetKey = normalizeSyncTargetKey(targetKey)
+	if s.cfg.ReadOnly {
+		state, err := s.getSyncState(targetKey)
+		if errors.Is(err, sql.ErrNoRows) {
+			return &SyncState{TargetKey: targetKey, Lifecycle: SyncLifecycleIdle}, nil
+		}
+		return state, err
+	}
 	if err := s.ensureSyncState(targetKey); err != nil {
 		return nil, err
 	}
@@ -9379,7 +9516,7 @@ func literalFTSQuery(query, separator string) string {
 	words := strings.Fields(query)
 	kept := make([]string, 0, len(words))
 	for _, w := range words {
-		w = strings.Trim(w, `"`)
+		w = strings.Trim(NormalizeSearchQuery(w), `"`)
 		if w == "" {
 			continue
 		}
@@ -9406,7 +9543,7 @@ func literalFTSQuery(query, separator string) string {
 		// keeps its previous behaviour rather than becoming an empty FTS expression
 		// (which FTS5 rejects as a syntax error).
 		for _, w := range words {
-			w = strings.Trim(w, `"`)
+			w = strings.Trim(NormalizeSearchQuery(w), `"`)
 			if w == "" {
 				continue
 			}

@@ -58,6 +58,9 @@ func cmdUI(cfg store.Config) {
 		}
 	}
 
+	if readOnly && shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)

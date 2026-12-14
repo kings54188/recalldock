@@ -56,6 +56,9 @@ func runProjectBindings(cfg store.Config, args []string) error {
 	if sub == "unbind" && (!filepath.IsAbs(root) || strings.TrimSpace(expected) == "") {
 		return errors.New("unbind requires an absolute recorded directory and exact binding ID")
 	}
+	if sub == "bindings" && shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		return err

@@ -42,7 +42,7 @@ class InstallerTest(unittest.TestCase):
             record = json.loads(manifest.read_bytes())
             record['files'][0]['path'] = str(other)
             manifest.write_text(json.dumps(record))
-            result = subprocess.run(command + ['--rollback', '--backup', str(backup)], capture_output=True)
+            result = subprocess.run(command + ['--rollback', '--home', str(home), '--backup', str(backup)], capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(other.read_bytes(), launcher.read_bytes())
 
@@ -202,7 +202,7 @@ class InstallerTest(unittest.TestCase):
             backup=base/'backup';applied=run('--apply','--expected-sha256',plan['plan_sha256'],'--backup',backup);self.assertEqual(applied.returncode,0,applied.stderr)
             self.assertEqual(json.loads(policy.read_text()),dict(mode='checked-v2',version=2))
             self.assertEqual(json.loads(run().stdout)['files'],[])
-            rollback=subprocess.run([sys.executable,str(SCRIPT),'--rollback','--backup',str(backup)],capture_output=True,text=True,timeout=10)
+            rollback=subprocess.run([sys.executable,str(SCRIPT),'--rollback','--home',str(home),'--backup',str(backup)],capture_output=True,text=True,timeout=10)
             self.assertEqual(rollback.returncode,0,rollback.stderr)
             self.assertEqual(json.loads(rollback.stdout)['retained'],1)
             self.assertEqual(json.loads(policy.read_text()),dict(mode='checked-v2',version=2))
@@ -224,7 +224,7 @@ class InstallerTest(unittest.TestCase):
             backup = base / 'backup'
             subprocess.run(command + ['--apply', '--expected-sha256', plan['plan_sha256'], '--backup', str(backup)], capture_output=True, text=True, check=True)
             self.assertEqual(json.loads(policy.read_text()), dict(version=4, mode='tiered-v4'))
-            subprocess.run([sys.executable, str(SCRIPT), '--rollback', '--backup', str(backup)], capture_output=True, text=True, check=True)
+            subprocess.run([sys.executable, str(SCRIPT), '--rollback', '--home', str(home), '--backup', str(backup)], capture_output=True, text=True, check=True)
             self.assertEqual(json.loads(policy.read_text()), dict(version=4, mode='tiered-v4'))
             self.assertFalse((data / 'recalldock.db').exists())
             for obj in [dict(version=3, mode='tiered-v3', approval=True), dict(version=4, mode='tiered-v4'), dict(version=3, mode='unknown')]:
@@ -277,7 +277,7 @@ class InstallerTest(unittest.TestCase):
             self.assertIn('# preserve comment', current.decode())
             self.assertEqual(json.loads(run().stdout)['files'], [])
             self.assertFalse((home / '.recalldock/recalldock.db').exists())
-            rollback = [sys.executable, str(SCRIPT), '--rollback', '--backup', str(backup)]
+            rollback = [sys.executable, str(SCRIPT), '--rollback', '--home', str(home), '--backup', str(backup)]
             config.write_text('later edit')
             self.assertNotEqual(subprocess.run(rollback, capture_output=True).returncode, 0)
             self.assertTrue((home / '.local/bin/recalldock').exists())
@@ -348,7 +348,7 @@ class InstallerTest(unittest.TestCase):
             self.assertEqual(json.loads(cc_path.read_text())['hooks']['PreToolUse'][0]['hooks'],[user])
             self.assertEqual(json.loads(agy_path.read_text()),{'hooks':{'SessionStart':[user]}})
             self.assertEqual(install()['files'],[])
-            rollback = subprocess.run([sys.executable,str(SCRIPT),'--rollback','--backup',str(backup)],capture_output=True,text=True,timeout=10)
+            rollback = subprocess.run([sys.executable,str(SCRIPT),'--rollback','--home',str(home),'--backup',str(backup)],capture_output=True,text=True,timeout=10)
             self.assertEqual(rollback.returncode,0,rollback.stderr)
             for path, body in files.items():
                 self.assertEqual(path.read_text(),body)
@@ -378,7 +378,7 @@ class InstallerTest(unittest.TestCase):
             self.assertEqual(launcher.stat().st_mode & 0o777, 0o755)
             self.assertEqual(launcher.read_text(), original)
             self.assertEqual(json.loads(run().stdout)['files'], [])
-            rollback = [sys.executable, '-I', str(SCRIPT), '--rollback', '--backup', str(backup)]
+            rollback = [sys.executable, '-I', str(SCRIPT), '--rollback', '--home', str(home), '--backup', str(backup)]
             launcher.chmod(0o700)
             self.assertNotEqual(subprocess.run(rollback, capture_output=True).returncode, 0)
             self.assertEqual(launcher.stat().st_mode & 0o777, 0o700)
@@ -445,7 +445,7 @@ class InstallerTest(unittest.TestCase):
             backups = list((home / '.local/state/recalldock/backups').iterdir())
             self.assertEqual(len(backups), 1)
             rollback = subprocess.run(
-                [sys.executable, str(SCRIPT), '--rollback', '--backup', str(backups[0])],
+                [sys.executable, str(SCRIPT), '--rollback', '--home', str(home), '--backup', str(backups[0])],
                 capture_output=True, text=True, check=True,
             )
             self.assertEqual(codex_cfg.read_text(), original)
@@ -525,8 +525,86 @@ class InstallerTest(unittest.TestCase):
             self.assertEqual(subprocess.run([claude_cmd], capture_output=True, text=True, check=True).stdout.strip(), '0.4.1-test')
 
             # Rollback of v2 switches all hosts back to v1 atomically.
-            subprocess.run([sys.executable, '-I', str(SCRIPT), '--rollback', '--backup', str(base / 'backup-v2')], capture_output=True, text=True, check=True)
+            subprocess.run([sys.executable, '-I', str(SCRIPT), '--rollback', '--home', str(home), '--backup', str(base / 'backup-v2')], capture_output=True, text=True, check=True)
             self.assertEqual(subprocess.run([codex_cmd], capture_output=True, text=True, check=True).stdout.strip(), '0.4.0-test')
+
+    def test_b4_05_cross_home_apply_anchors_receipt_in_target_home(self):
+        with tempfile.TemporaryDirectory(prefix='recalldock-b405-') as tmp:
+            base = Path(tmp)
+            release = self.release(base)
+            home1 = base / 'home1'; home1.mkdir()
+            home2 = base / 'home2'; home2.mkdir()
+            env1 = {**os.environ, 'HOME': str(home1)}
+            env2 = {**os.environ, 'HOME': str(home2)}
+
+            cmd = [sys.executable, '-I', '-B', str(SCRIPT), '--release', str(release), '--home', str(home2)]
+            plan = json.loads(subprocess.run(cmd, env=env1, capture_output=True, text=True, check=True).stdout)
+            backup = home2 / '.local/state/recalldock/backups/bk-home2'
+            subprocess.run(cmd + ['--apply', '--expected-sha256', plan['plan_sha256'], '--backup', str(backup)], env=env1, capture_output=True, text=True, check=True)
+
+            # Receipt must be anchored in target --home (home2), never caller's HOME (home1).
+            self.assertFalse((home1 / '.local').exists(), 'apply leaked receipt into caller HOME instead of --home')
+            receipts_dir = home2 / '.local/state/recalldock/rollback-receipts'
+            self.assertTrue(receipts_dir.is_dir(), 'receipt directory missing under target --home')
+            receipts = list(receipts_dir.iterdir())
+            self.assertEqual(len(receipts), 1)
+            self.assertEqual(receipts[0].stat().st_mode & 0o777, 0o600)
+
+            # Caller HOME without --home must not find home2's receipt.
+            wrong_home = subprocess.run([sys.executable, '-I', '-B', str(SCRIPT), '--rollback', '--backup', str(backup)], env=env1, capture_output=True, text=True)
+            self.assertNotEqual(wrong_home.returncode, 0)
+
+            # Target user with HOME=home2 can roll back without needing --home.
+            rb_target = subprocess.run([sys.executable, '-I', '-B', str(SCRIPT), '--rollback', '--backup', str(backup)], env=env2, capture_output=True, text=True)
+            self.assertEqual(rb_target.returncode, 0, rb_target.stderr)
+            self.assertFalse((home2 / '.local/bin/recalldock').exists())
+
+            # Re-apply from home1 and roll back from home1 using explicit --home home2.
+            plan2 = json.loads(subprocess.run(cmd, env=env1, capture_output=True, text=True, check=True).stdout)
+            backup2 = home2 / '.local/state/recalldock/backups/bk-home2-op'
+            subprocess.run(cmd + ['--apply', '--expected-sha256', plan2['plan_sha256'], '--backup', str(backup2)], env=env1, capture_output=True, text=True, check=True)
+            rb_op = subprocess.run([sys.executable, '-I', '-B', str(SCRIPT), '--rollback', '--home', str(home2), '--backup', str(backup2)], env=env1, capture_output=True, text=True)
+            self.assertEqual(rb_op.returncode, 0, rb_op.stderr)
+            self.assertFalse((home2 / '.local/bin/recalldock').exists())
+
+    def test_b4_06_rollback_refused_single_prefix_and_manual_guidance(self):
+        with tempfile.TemporaryDirectory(prefix='recalldock-b406-') as tmp:
+            base = Path(tmp)
+            home = base / 'home'; home.mkdir()
+            launcher = home / '.local/bin/recalldock'
+            launcher.parent.mkdir(parents=True)
+            launcher.write_text('#!/bin/sh\necho new\n')
+            backup = base / 'legacy-backup'
+            backup.mkdir(mode=0o700); backup.chmod(0o700)
+            (backup / '0.original').write_text('#!/bin/sh\necho old\n')
+            record = dict(version=1, files=[dict(path=str(launcher), before=dict(kind='file', sha256=i.m.digest(b'#!/bin/sh\necho old\n'), mode=0o755), after_sha256=i.m.digest(b'#!/bin/sh\necho new\n'), backup='0.original')])
+            (backup / 'rollback.json').write_text(json.dumps(record))
+
+            res = subprocess.run(
+                [sys.executable, '-I', '-B', str(SCRIPT), '--rollback', '--backup', str(backup)],
+                env={**os.environ, 'HOME': str(home)}, capture_output=True, text=True,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertNotIn('install refused:', res.stderr)
+            self.assertTrue(res.stderr.strip().startswith('rollback refused:'), res.stderr)
+            self.assertIn('legacy backups require manual review', res.stderr)
+            self.assertIn(str(backup / 'rollback.json'), res.stderr)
+            self.assertIn('*.original', res.stderr)
+
+    def test_p3_cross_home_rollback_hint_uses_target_launcher(self):
+        with tempfile.TemporaryDirectory(prefix='recalldock-p3-hint-') as tmp:
+            base = Path(tmp)
+            home1 = base / 'home1'; home1.mkdir()
+            home2 = base / 'home 2'; home2.mkdir()
+            backup = home2 / '.local/state/recalldock/backups/bk-1'
+            cross = i.format_rollback_command(home2, backup, current_home=home1)
+            self.assertNotIn('~/.local/bin/recalldock', cross)
+            self.assertIn(str(home2.resolve() / '.local/bin/recalldock'), cross)
+            self.assertIn('--home', cross)
+            self.assertIn('--backup', cross)
+            same = i.format_rollback_command(home1, backup, current_home=home1)
+            self.assertTrue(same.startswith('~/.local/bin/recalldock setup --rollback --backup '))
+            self.assertNotIn('--home', same)
 
 
 if __name__ == '__main__':

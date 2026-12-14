@@ -89,7 +89,7 @@ func TestSilenceWarningsIsExplicitAndCannotHideErrors(t *testing.T) {
 
 func TestRegistryLookupAndOrdering(t *testing.T) {
 	codes := RegisteredCodes()
-	want := []string{CheckCandidateInbox, CheckManualSessionNameProjectMismatch, CheckMemoryClassification, CheckNetworkBoundary, CheckNonEnrolledSyncBacklog, CheckSessionOrigin, CheckSessionProjectDirectoryMismatch, CheckSQLiteLockContention, CheckStaleOpenSessions, CheckSyncMutationRequiredFields}
+	want := []string{CheckCandidateInbox, CheckManualSessionNameProjectMismatch, CheckMemoryClassification, CheckNetworkBoundary, CheckNonEnrolledSyncBacklog, CheckSessionOrigin, CheckSessionProjectDirectoryMismatch, CheckSQLiteLockContention, CheckStaleOpenSessions, CheckStorePermissions, CheckSyncMutationRequiredFields}
 	if strings.Join(codes, ",") != strings.Join(want, ",") {
 		t.Fatalf("RegisteredCodes = %v, want %v", codes, want)
 	}
@@ -203,7 +203,7 @@ func TestRunnerRunAllHealthyEvaluatesEveryMVPCheck(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunAll: %v", err)
 	}
-	if report.Status != StatusOK || report.Summary.OK != 10 || len(report.Checks) != 10 {
+	if report.Status != StatusOK || report.Summary.OK != 11 || len(report.Checks) != 11 {
 		t.Fatalf("report=%+v", report)
 	}
 	for _, check := range report.Checks {

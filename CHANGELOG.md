@@ -4,6 +4,15 @@
 
 版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
 
+## 0.4.5 — 2026-12-14（层级/全角 NFKC 检索补全、只读诊断权限一致性与跨主目录回滚修复）
+
+- **fix(store/search)** 为层级检索（`--strategy hierarchical`）的节点匹配（`findHierarchyNodes`）、词项过滤（`filterAllQueryTerms` / `filterAnyClauseTerms`）、覆盖率计分（`lexicalCoverage`、`hierarchyTextScore`）与词边界拆分（`containsSearchTerm`）补齐 NFKC 归一化与 CJK/非 CJK 脚本边界处理，修复半角片假名、NFD 组合浊点假名与韩文兼容字母在层级路径中命中丢失的问题（B4-01）。
+- **fix(store/search)** 修复全角 ASCII 与兼容非 CJK 字符（如 `ＡＰＩ`、`ＶＰＮ`、`２０２６`、`㎡`、`①`）在查询侧 NFKC 归一化后绕过 `observations_cjk_fts` 落入未归一化主表 `observations_fts` 导致自查归零或被普通 ASCII 命中截断丢弃的问题（B4-02），并在默认非 RawFTS 检索中保留原始词元身份，仅将精确 ASCII `OR`/`NOT` 识别为显式布尔运算符（全角 `ＯＲ`/`ＮＯＴ` 等兼容字符仅作普通词项做 NFKC 归一化，不改变布尔语义）：`SearchDetailed` 向底层 `search` 透传原始查询使 `queryChangedByNFKC` 在主入口真正生效；当纯 ASCII 查询且库内存在非 ASCII 观察（经部分索引 `idx_obs_non_ascii(deleted_at, archived_at)` 由 SQLite 优化器 O(1) 判定）时在统一 `observations_cjk_fts` BM25 尺度上先排序后截断，支持大小写/NFKC 折叠精确 `topic_key` 优先权与一致的 `Offset` 分页窗口；当 `observations_cjk_fts` 已同步无脏行时读写与只读预览（`SearchPreview`）均复用只读事务免写锁与内存重建；因 `cjk_bm25_v3` 已对全表执行 NFKC 归一化，索引版本保持 `cjk_bm25_v3`（0.4.4 库无需重建，0.4.2 及更早 `v2`/`v1` 旧库仍自动懒重建）。
+- **fix(store/search)** `matchesAnyExcludedClause` 纳入 `abstract` 与 `overview` 字段并在主 FTS5 显式 `NOT` 路径复用 NFKC 排除校验，修复层级 `NOT` 漏检仅出现在摘要/概览中的排除词问题（B4-03）。
+- **fix(doctor/permissions)** 为 `store.Config` 增加 `ReadOnly` 模式，只读打开拒绝不安全的 `0755`/`0644` 权限且绝不静默 `chmod`，并以 SQLite `mode=ro` 跳过迁移与写操作；全量只读 CLI 入口（`doctor`、`doctor repair --plan|--dry-run`、`stats`、`context`、`ui --read-only`、`timeline`、`export`、`obsidian-export`、`current`、`backup`、`projects list/registry/budget/bindings`、`projects consolidate/prune` 非写分支、`conflicts list/show/stats/deferred` 及非 `--apply` `scan`、`candidates list/show`、`review list/dependencies/resource-dependencies`、`memory show/history/version/sources/similar/archived` 及 `--dry-run` `cooldown`、`resources check`、`sync --status` 与非 `--apply` `sync cleanup`、`cloud status` 与 `cloud upgrade doctor/status` 及非 `--apply` `repair`）统一启用只读打开；新增 `store_permissions` 诊断项检查数据目录、`recalldock.db` 与 `operations.db` 权限（不修改磁盘），`doctor --json` 与 `doctor guards` 在存在任一数据库且目录或文件为 `0755`/`0644` 时一致返回 `error` 状态与退出码 `1`（B4-04）。
+- **fix(install)** `gateway-migrate.py` 与 `install-local.py` 将回滚回执（`rollback-receipts`）锚定至 `--home` 指定的目标主目录而非调用者 `$HOME`，为 `--rollback` 支持可选 `--home`，并在跨主目录交互安装时输出指向目标主目录 launcher（`<target-home>/.local/bin/recalldock`）的可直接执行回滚命令（B4-05）。
+- **fix(install/cli)** `install-local.py --rollback` 使用单一 `rollback refused:` 前缀，旧备份缺失回执时补充手工核验 `<backup>/rollback.json` 与 `<backup>/*.original` 指引；`recalldock setup --rollback` 包装层错误文案修正为 `local rollback did not complete`（B4-06）。
+
 ## 0.4.4 — 2026-12-14（Windows 跨平台测试修复）
 
 > 说明：`0.4.3` 因公开仓 Windows CI 两项测试确定性失败被本版本 `0.4.4` 取代（保留既有 `v0.4.3` tag 不动，不发正式 Release）；本机生产环境未升级 `0.4.3`，直接由 `0.4.2` 升级至 `0.4.4`。

@@ -7,7 +7,22 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
+
+func formatLocalSetupError(args []string, err error) error {
+	action := "install"
+	for _, arg := range args {
+		if arg == "--rollback" || (runtime.GOOS == "windows" && strings.EqualFold(arg, "-Rollback")) {
+			action = "rollback"
+			break
+		}
+	}
+	if runtime.GOOS == "windows" {
+		return fmt.Errorf("local Windows %s did not complete: %w", action, err)
+	}
+	return fmt.Errorf("local %s did not complete: %w", action, err)
+}
 
 // The reviewed installer is shipped beside the immutable runtime. No upstream
 // installer, package manager or knowledge store is opened by this command.
@@ -33,7 +48,7 @@ func runLocalSetup(args []string) error {
 		cmd := exec.Command(ps, append([]string{"-NoProfile", "-File", script}, args...)...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("local Windows install did not complete: %w", err)
+			return formatLocalSetupError(args, err)
 		}
 		return nil
 	}
@@ -53,7 +68,7 @@ func runLocalSetup(args []string) error {
 	cmd.Env = append(os.Environ(), "RECALLDOCK_SETUP_PROG=recalldock setup")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("local install did not complete: %w", err)
+		return formatLocalSetupError(args, err)
 	}
 	return nil
 }

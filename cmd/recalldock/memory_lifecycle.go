@@ -103,6 +103,9 @@ func runMemoryLifecycle(cfg store.Config, args []string) error {
 			return errors.New("reason must be bounded UTF-8 text")
 		}
 	}
+	if sub == "archived" && shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		return err

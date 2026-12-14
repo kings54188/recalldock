@@ -209,6 +209,9 @@ func cmdResourcesCheck(cfg store.Config) {
 	}
 	result := ResourceCheckResult{Path: identity.AbsolutePath, CurrentSHA256: identity.SHA256, Status: "unknown"}
 	if project != "" {
+		if shouldOpenStoreReadOnly(cfg) {
+			cfg.ReadOnly = true
+		}
 		s, err := storeNew(cfg)
 		if err != nil {
 			fatal(err)

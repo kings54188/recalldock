@@ -103,6 +103,9 @@ func cmdConflictsList(cfg store.Config) {
 		sinceTime = t
 	}
 
+	if shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)
@@ -203,6 +206,9 @@ func cmdConflictsShow(cfg store.Config) {
 		return
 	}
 
+	if shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fail("store_unavailable", err)
@@ -264,6 +270,9 @@ func cmdConflictsStats(cfg store.Config) {
 	}
 	projectFlag := options.Values["--project"]
 
+	if shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)
@@ -382,6 +391,9 @@ func cmdConflictsScan(cfg store.Config) {
 		sinceTime = t
 	}
 
+	if !apply && shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)
@@ -526,6 +538,9 @@ func cmdConflictsDeferred(cfg store.Config) {
 		return
 	}
 
+	if !replay && shouldOpenStoreReadOnly(cfg) {
+		cfg.ReadOnly = true
+	}
 	s, err := storeNew(cfg)
 	if err != nil {
 		fatal(err)

@@ -183,7 +183,7 @@ func literalQueryTerms(query string) (terms, ignored []string) {
 		}
 		run = nil
 	}
-	for _, r := range strings.ToLower(query) {
+	for _, r := range normalizeSearchText(query) {
 		isCJK := isCJKRune(r)
 		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
 			flush()
@@ -274,7 +274,7 @@ func matchesAnyExcludedClause(obs Observation, negs []string) bool {
 	if len(negs) == 0 {
 		return false
 	}
-	haystack := strings.ToLower(norm.NFKC.String(obs.Title + "\n" + obs.Content + "\n" + derefString(obs.TopicKey)))
+	haystack := normalizeSearchText(obs.Title + "\n" + obs.Content + "\n" + obs.Abstract + "\n" + obs.Overview + "\n" + derefString(obs.TopicKey))
 	for _, neg := range negs {
 		for _, groups := range cjkFallbackClauses(neg, "all") {
 			if matchesQueryGroups(haystack, groups, "all") {
@@ -412,16 +412,17 @@ func (s *Store) searchCJKPreview(query string, opts SearchOptions, limit int) ([
 		effectiveQuery = posQuery
 	}
 	candidateLimit := limit
-	if !opts.IncludeStale || hasExplicitNOT {
+	if (!opts.IncludeStale || hasExplicitNOT) && candidateLimit < s.cfg.MaxSearchResults {
 		candidateLimit = s.cfg.MaxSearchResults
 	}
 	matchExpr := cjkSearchExpressionForQuery(query, opts.MatchMode)
 	if strings.TrimSpace(matchExpr) == "" {
 		return nil, nil
 	}
+	normalizedTopic := cjkIndexText(effectiveQuery)
 	ranked, err := index.Query(`SELECT d.rowid, bm25(documents,3.0,1.0,2.0) FROM documents d
 		JOIN ordering o ON o.id=d.rowid WHERE documents MATCH ?
-		ORDER BY (d.topic_key=?) DESC, bm25(documents,3.0,1.0,2.0), o.pinned DESC, o.last_recall_at DESC, o.created_at DESC, o.id DESC LIMIT ? OFFSET ?`, matchExpr, cjkIndexText(effectiveQuery), candidateLimit, maxSearchOffset(opts.Offset))
+		ORDER BY (? != '' AND d.topic_key=?) DESC, bm25(documents,3.0,1.0,2.0), o.pinned DESC, o.last_recall_at DESC, o.created_at DESC, o.id DESC LIMIT ? OFFSET ?`, matchExpr, normalizedTopic, normalizedTopic, candidateLimit, maxSearchOffset(opts.Offset))
 	if err != nil {
 		return nil, err
 	}
@@ -449,7 +450,7 @@ func (s *Store) searchCJKPreview(query string, opts SearchOptions, limit int) ([
 				continue
 			}
 		}
-		if obs.TopicKey != nil && *obs.TopicKey == effectiveQuery {
+		if topicKeyExactMatch(obs.TopicKey, effectiveQuery) {
 			rank = -1000
 		}
 		results = append(results, SearchResult{Observation: *obs, Rank: rank, ScoreSource: "fts5_bm25"})
@@ -469,42 +470,35 @@ func (s *Store) searchCJKPreview(query string, opts SearchOptions, limit int) ([
 	return results, nil
 }
 
-func (s *Store) searchCJKRanked(query string, opts SearchOptions, limit int) ([]SearchResult, error) {
-	posQuery, negClauses, hasExplicitNOT := splitExplicitNOTClauses(query)
-	effectiveQuery := query
-	if hasExplicitNOT {
-		effectiveQuery = posQuery
+func (s *Store) cjkIndexReadyWithoutWrite() bool {
+	var hasTable, hasVersion, hasDirty int
+	if err := s.db.QueryRow(`SELECT
+		EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='observations_cjk_fts'),
+		EXISTS(SELECT 1 FROM store_metadata WHERE key=?),
+		EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='observations_cjk_dirty')`,
+		cjkIndexMetadataKey,
+	).Scan(&hasTable, &hasVersion, &hasDirty); err != nil || hasTable == 0 || hasVersion == 0 || hasDirty == 0 {
+		return false
 	}
-	terms, _ := literalQueryTerms(effectiveQuery)
-	if len(terms) == 0 {
-		return nil, ErrQueryHasNoTerms
+	var dirty int
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM observations_cjk_dirty LIMIT 1)`).Scan(&dirty); err != nil {
+		return false
 	}
-	if opts.readOnlyProjection {
-		return s.searchCJKPreview(query, opts, limit)
-	}
-	tx, err := s.beginTxHook()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	// Acquire the writer before reading dirty IDs to avoid a read-to-write upgrade.
-	if _, err := s.execHook(tx, `UPDATE store_metadata SET value=value WHERE key=?`, cjkIndexMetadataKey); err != nil {
-		return nil, err
-	}
-	if err := s.syncCJKIndex(tx); err != nil {
-		return nil, err
-	}
+	return dirty == 0
+}
+
+func (s *Store) queryCJKIndexTx(tx *sql.Tx, query, effectiveQuery string, negClauses []string, hasExplicitNOT bool, terms []string, opts SearchOptions, limit int) ([]SearchResult, error) {
 	matchExpr := cjkSearchExpressionForQuery(query, opts.MatchMode)
 	if strings.TrimSpace(matchExpr) == "" {
 		return nil, nil
 	}
 	sqlLimit := limit
-	if hasExplicitNOT {
+	if hasExplicitNOT && sqlLimit < s.cfg.MaxSearchResults {
 		sqlLimit = s.cfg.MaxSearchResults
 	}
 	sqlQ := `SELECT ` + observationSelectColumns + `, f.cjk_rank
 		FROM (
-			SELECT rowid AS fts_id, bm25(observations_cjk_fts,3.0,1.0,2.0) AS cjk_rank
+			SELECT rowid AS fts_id, bm25(observations_cjk_fts,3.0,1.0,2.0) AS cjk_rank, topic_key AS fts_topic_key
 			FROM observations_cjk_fts WHERE observations_cjk_fts MATCH ?
 		) f CROSS JOIN observations o ON o.id=f.fts_id
 		WHERE o.deleted_at IS NULL AND o.archived_at IS NULL`
@@ -530,8 +524,9 @@ func (s *Store) searchCJKRanked(query string, opts SearchOptions, limit int) ([]
 	if !opts.IncludeStale {
 		sqlQ += " AND o.stale_at IS NULL AND o.summary_state != 'stale' AND " + validObservationSourcesSQL("o")
 	}
-	sqlQ += " ORDER BY (o.topic_key=?) DESC, f.cjk_rank, o.pinned DESC, o.last_recall_at DESC, o.created_at DESC, o.id DESC LIMIT ? OFFSET ?"
-	args = append(args, effectiveQuery, sqlLimit, maxSearchOffset(opts.Offset))
+	normalizedTopic := cjkIndexText(effectiveQuery)
+	sqlQ += " ORDER BY (o.topic_key=? OR (? != '' AND f.fts_topic_key=?)) DESC, f.cjk_rank, o.pinned DESC, o.last_recall_at DESC, o.created_at DESC, o.id DESC LIMIT ? OFFSET ?"
+	args = append(args, effectiveQuery, normalizedTopic, normalizedTopic, sqlLimit, maxSearchOffset(opts.Offset))
 	rows, err := s.queryItHook(tx, sqlQ, args...)
 	if err != nil {
 		return nil, err
@@ -549,7 +544,7 @@ func (s *Store) searchCJKRanked(query string, opts SearchOptions, limit int) ([]
 		}
 		r.Rank = rank
 		r.ScoreSource = "fts5_bm25"
-		if r.TopicKey != nil && *r.TopicKey == effectiveQuery {
+		if topicKeyExactMatch(r.TopicKey, effectiveQuery) {
 			r.Rank = -1000
 		}
 		results = append(results, r)
@@ -569,6 +564,56 @@ func (s *Store) searchCJKRanked(query string, opts SearchOptions, limit int) ([]
 		if err != nil {
 			return nil, err
 		}
+	}
+	return results, nil
+}
+
+func (s *Store) searchCJKRanked(query string, opts SearchOptions, limit int) ([]SearchResult, error) {
+	posQuery, negClauses, hasExplicitNOT := splitExplicitNOTClauses(query)
+	effectiveQuery := query
+	if hasExplicitNOT {
+		effectiveQuery = posQuery
+	}
+	terms, ignored := literalQueryTerms(effectiveQuery)
+	if len(terms) == 0 {
+		if len(ignored) > 0 {
+			return nil, ErrQueryHasNoTerms
+		}
+		return nil, nil
+	}
+	if s.cjkIndexReadyWithoutWrite() {
+		roTx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+		if err == nil {
+			var dirty int
+			if roErr := roTx.QueryRow(`SELECT EXISTS(SELECT 1 FROM observations_cjk_dirty LIMIT 1)`).Scan(&dirty); roErr == nil && dirty == 0 {
+				results, qErr := s.queryCJKIndexTx(roTx, query, effectiveQuery, negClauses, hasExplicitNOT, terms, opts, limit)
+				_ = roTx.Rollback()
+				if qErr == nil {
+					return results, nil
+				}
+				return nil, qErr
+			}
+			_ = roTx.Rollback()
+		}
+	}
+	if opts.readOnlyProjection || s.cfg.ReadOnly {
+		return s.searchCJKPreview(query, opts, limit)
+	}
+	tx, err := s.beginTxHook()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	// Acquire the writer before reading dirty IDs to avoid a read-to-write upgrade.
+	if _, err := s.execHook(tx, `UPDATE store_metadata SET value=value WHERE key=?`, cjkIndexMetadataKey); err != nil {
+		return nil, err
+	}
+	if err := s.syncCJKIndex(tx); err != nil {
+		return nil, err
+	}
+	results, err := s.queryCJKIndexTx(tx, query, effectiveQuery, negClauses, hasExplicitNOT, terms, opts, limit)
+	if err != nil {
+		return nil, err
 	}
 	if err := s.commitHook(tx); err != nil {
 		return nil, err
@@ -729,10 +774,10 @@ func (s *Store) searchSingleCJKFallbackTx(tx *sql.Tx, query string, negClauses [
 		if seen[r.ID] {
 			continue
 		}
-		titleLower := strings.ToLower(r.Title)
-		contentLower := strings.ToLower(r.Content)
-		topicLower := strings.ToLower(derefString(r.TopicKey))
-		fullText := strings.ToLower(norm.NFKC.String(r.Title + "\n" + r.Content + "\n" + derefString(r.TopicKey)))
+		titleLower := normalizeSearchText(r.Title)
+		contentLower := normalizeSearchText(r.Content)
+		topicLower := normalizeSearchText(derefString(r.TopicKey))
+		fullText := normalizeSearchText(r.Title + "\n" + r.Content + "\n" + derefString(r.TopicKey))
 
 		matchedClause := false
 		for _, clause := range clauses {
