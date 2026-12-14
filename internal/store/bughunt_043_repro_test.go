@@ -267,7 +267,7 @@ func TestB3_02_PrivateDirectoryAliasKeepsCanonicalIdentity(t *testing.T) {
 		t.Fatalf("wrong data dir %q", s.cfg.DataDir)
 	}
 	info, err := os.Stat(dir)
-	if err != nil || info.Mode().Perm() != 0700 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0700) {
 		t.Fatalf("symlink target was not secured: %v %v", info, err)
 	}
 }

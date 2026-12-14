@@ -4,6 +4,14 @@
 
 版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
 
+## 0.4.4 — 2026-12-14（Windows 跨平台测试修复）
+
+> 说明：`0.4.3` 因公开仓 Windows CI 两项测试确定性失败被本版本 `0.4.4` 取代（保留既有 `v0.4.3` tag 不动，不发正式 Release）；本机生产环境未升级 `0.4.3`，直接由 `0.4.2` 升级至 `0.4.4`。
+
+- **fix(test/store)** 为 `TestB3_02_PrivateDirectoryAliasKeepsCanonicalIdentity` 补充 `runtime.GOOS != "windows"` 守卫，与 `internal/store/private_directory_test.go` 保持一致，避免在 Windows 上断言 Unix `0700` 目录权限位导致失败。
+- **fix(test/workcapture)** 为 `TestGenericAncestorSessionsAreNotMatched` 在设置 `HOME` 的同时设置 `USERPROFILE`，确保 Windows 上 `os.UserHomeDir()` 指向测试临时目录，修复三宿主（Codex / Claude Code / Antigravity）`home` 泛用祖先目录过滤子用例失败。
+- **chore(docs)** 同步双语 README、`docs/INSTALLATION.md`、`docs/WINDOWS.md` 与源码宿主插件 manifest 版本声明至 `0.4.4`。
+
 ## 0.4.3 — 2026-12-14（层级 NOT/OR 与 NFKC 检索、SQLite/同步链接与权限硬化、回滚回执校验与三宿主快照过滤）
 
 - **fix(sync)** FileTransport 对 `manifest.json` 和 `chunks/<id>.jsonl.gz` 写入前用 Lstat 拒绝符号链接及非普通文件，并通过同目录临时文件和 `os.Root` 原子发布，避免跟随同步根内预置链接覆盖其他文件；chunk 原子 create-only，已存在对象不会被替换。同步根自身为符号链接时仍兼容。

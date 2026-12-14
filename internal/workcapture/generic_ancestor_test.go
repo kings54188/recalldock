@@ -10,6 +10,7 @@ import (
 func TestGenericAncestorSessionsAreNotMatched(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	for _, ancestor := range []struct {
 		name string
