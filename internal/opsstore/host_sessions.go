@@ -221,17 +221,3 @@ func decodeWriter(value sql.NullString) (*Writer, error) {
 	err := json.Unmarshal([]byte(value.String), &writer)
 	return writer, err
 }
-
-func migrateWriterSchema(tx *sql.Tx) error {
-	var count int
-	if err := tx.QueryRow("SELECT count(*) FROM pragma_table_info('checkpoints') WHERE name='writer'").Scan(&count); err != nil {
-		return err
-	}
-	if count == 0 {
-		if _, err := tx.Exec("ALTER TABLE checkpoints ADD COLUMN writer TEXT"); err != nil {
-			return err
-		}
-	}
-	_, err := tx.Exec("UPDATE ops_metadata SET value='2' WHERE key='schema_version'")
-	return err
-}

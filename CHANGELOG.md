@@ -4,6 +4,17 @@
 
 版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
 
+## 0.5.0 — 2026-12-14（内部架构拆分，行为不变）
+
+- **release-validation** DSH 已于 2026-12-13 被 king 弃用；本版 DSH 专项验收因当前 Linux 环境禁止 \`unshare -Urn\` user namespace（\`/proc/self/uid_map: Operation not permitted\`）记录为已知跳过。Codex、Claude Code、Antigravity 三宿主验收通过。
+
+- **refactor(workcapture)** 按 Codex、Claude Code、Antigravity、DSH 分区宿主定位器，抽取共享解析辅助函数，保持会话定位与确定性快照行为不变。
+- **refactor(opsstore)** 将数据库打开/迁移、工作区身份、检查点写入和查询分层，保持独立 Work 库、Schema 与 generation CAS 契约不变。
+- **refactor(sync)** 拆分同步协议协调、导出、导入、chunk IO、压缩与升级生命周期，保持同步协议和兼容行为不变。
+- **refactor(store)** 按领域拆分存储实现，并将检索逻辑按入口、查询解析、层级召回、候选融合与辅助计算分层，保持检索排序、分页、NFKC/布尔语义和准入行为不变。
+- **refactor(gateway)** 按注册表、发现、调用、授权、容量、lease、失效与关闭职责拆分 pool，保持固定七工具、按需后端、live Schema、信任授权及取消契约不变。
+- **compatibility** 本版本仅调整内部代码组织；CLI/MCP 对外接口、数据库 Schema、宿主插件/技能、安装升级与回滚契约保持不变。
+
 ## 0.4.5 — 2026-12-14（层级/全角 NFKC 检索补全、只读诊断权限一致性与跨主目录回滚修复）
 
 - **fix(store/search)** 为层级检索（`--strategy hierarchical`）的节点匹配（`findHierarchyNodes`）、词项过滤（`filterAllQueryTerms` / `filterAnyClauseTerms`）、覆盖率计分（`lexicalCoverage`、`hierarchyTextScore`）与词边界拆分（`containsSearchTerm`）补齐 NFKC 归一化与 CJK/非 CJK 脚本边界处理，修复半角片假名、NFD 组合浊点假名与韩文兼容字母在层级路径中命中丢失的问题（B4-01）。

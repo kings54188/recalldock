@@ -147,7 +147,11 @@ def main():
                          workspacePaths=[str(root), str(other)])
         rejected = subprocess.run(command, shell=True, cwd=installed, env=env, input=json.dumps(ambiguous),
                                   text=True, capture_output=True, timeout=30)
-        assert rejected.returncode != 0 and not data.exists()
+        # Host lifecycle hooks fail closed without blocking host startup: a
+        # rejected registration is reported on stderr, while the command exits
+        # successfully and leaves the isolated data directory untouched.
+        assert rejected.returncode == 0 and 'session registration skipped' in rejected.stderr
+        assert not data.exists()
         assert not (root / '.recalldock/root.json').exists() and not (other / '.recalldock/root.json').exists()
         unbound = subprocess.run(command, shell=True, cwd=installed, env=env, input=json.dumps(payload),
                                  text=True, capture_output=True, timeout=30)

@@ -18,33 +18,6 @@ import (
 // separately from formal human/agent checkpoints.
 const KindDeterministicSnapshot = "deterministic_snapshot"
 
-// deterministicSnapshotsDDL intentionally omits a foreign key to workspaces(id)
-// so background automatic snapshots (NoCreateRootMarker: true) can persist by
-// canonical root without ever creating <cwd>/.recalldock/ops-root.json.
-const deterministicSnapshotsDDL = `
-CREATE TABLE IF NOT EXISTS deterministic_snapshots (
- workspace TEXT NOT NULL,
- slot_key TEXT NOT NULL,
- kind TEXT NOT NULL DEFAULT 'deterministic_snapshot',
- root TEXT NOT NULL DEFAULT '',
- lane TEXT NOT NULL DEFAULT '',
- host TEXT NOT NULL DEFAULT '',
- host_session_id TEXT NOT NULL DEFAULT '',
- session_path TEXT NOT NULL DEFAULT '',
- goal TEXT NOT NULL DEFAULT '',
- summary TEXT NOT NULL DEFAULT '',
- card TEXT NOT NULL,
- char_count INTEGER NOT NULL DEFAULT 0,
- truncated INTEGER NOT NULL DEFAULT 0,
- redacted_count INTEGER NOT NULL DEFAULT 0,
- anomaly_score REAL NOT NULL DEFAULT 0,
- trigger_reason TEXT NOT NULL DEFAULT '',
- section_status TEXT NOT NULL DEFAULT '{}',
- captured_at TEXT NOT NULL,
- updated_at TEXT NOT NULL,
- PRIMARY KEY(workspace, slot_key)
-);`
-
 // DeterministicSaveOptions controls persistence behavior for safety-net snapshots.
 type DeterministicSaveOptions struct {
 	// NoCreateRootMarker prevents creating <cwd>/.recalldock/ops-root.json when
@@ -432,33 +405,6 @@ func (s *Store) listRecentDeterministicSnapshots(ctx context.Context, workspace,
 		return nil, err
 	}
 	return items, nil
-}
-
-func ensureDeterministicSnapshotsSchema(tx *sql.Tx) error {
-	if _, err := tx.Exec(deterministicSnapshotsDDL); err != nil {
-		return err
-	}
-	// Idempotently add Phase 2 columns if migrating an earlier Phase 1 table.
-	cols := []struct {
-		name string
-		ddl  string
-	}{
-		{"root", "ALTER TABLE deterministic_snapshots ADD COLUMN root TEXT NOT NULL DEFAULT ''"},
-		{"anomaly_score", "ALTER TABLE deterministic_snapshots ADD COLUMN anomaly_score REAL NOT NULL DEFAULT 0"},
-		{"trigger_reason", "ALTER TABLE deterministic_snapshots ADD COLUMN trigger_reason TEXT NOT NULL DEFAULT ''"},
-	}
-	for _, c := range cols {
-		var count int
-		if err := tx.QueryRow("SELECT count(*) FROM pragma_table_info('deterministic_snapshots') WHERE name=?", c.name).Scan(&count); err != nil {
-			return err
-		}
-		if count == 0 {
-			if _, err := tx.Exec(c.ddl); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }
 
 func rootOnlyWorkspaceKey(canonicalRootPath string) string {

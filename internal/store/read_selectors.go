@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-
-	"golang.org/x/text/unicode/norm"
 )
 
 var ErrInvalidType = errors.New("invalid_type")
@@ -48,10 +46,6 @@ func (s *Store) ValidateObservationType(typ, project string) error {
 	}
 	return nil
 }
-
-func NormalizeSearchQuery(query string) string { return norm.NFKC.String(query) }
-
-func normalizeSearchText(text string) string { return strings.ToLower(norm.NFKC.String(text)) }
 
 func NormalizeSearchOptions(opts *SearchOptions) error {
 	switch opts.MatchMode {

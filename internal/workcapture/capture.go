@@ -96,18 +96,7 @@ func Capture(ctx context.Context, opts CaptureOptions) (SnapshotCard, error) {
 		card.SessionID = loc.SessionID
 		card.SessionPath = loc.Path
 		var parseErr error
-		switch loc.Host {
-		case HostAntigravity:
-			parsed, parseErr = parseAntigravityTranscript(loc.Path, loc.SessionID, loc.Title)
-		case HostDSH:
-			parsed, parseErr = parseDSHSession(loc.Path, loc.SessionID)
-		case HostClaudeCode:
-			parsed, parseErr = parseClaudeSession(loc.Path, loc.SessionID)
-		case HostCodex:
-			parsed, parseErr = parseCodexSession(loc.Path, loc.SessionID)
-		default:
-			parseErr = fmt.Errorf("unsupported located host %q", loc.Host)
-		}
+		parsed, parseErr = parseLocatedSession(loc)
 		if parseErr != nil {
 			sessionErr = fmt.Sprintf("failed to parse %s log: %v", loc.Host, parseErr)
 			parsed = nil
