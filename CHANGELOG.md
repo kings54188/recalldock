@@ -4,6 +4,11 @@
 
 版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
 
+## 0.5.5 — 2026-12-15（Go 依赖安全更新）
+
+- **security(deps)** 将 Go 工具链要求更新至 1.25.13，并升级 `pgx`、`klauspost/compress`、`x/net`、`x/sys`、`x/text`、`x/mod`、`x/sync` 与 `x/tools`，修复可达依赖漏洞。
+- **compatibility** CLI/MCP、数据库 Schema、同步格式、宿主插件及安装回滚契约保持兼容；DSH 跳过。
+
 ## 0.5.4 — 2026-12-15（Windows CI 跨平台断言修复）
 
 - **test(gateway)** stdio 启动失败断言验证缺失命令 basename，不再依赖 Unix 专属的 `no such file` 文案或平台相关的完整路径转义。
