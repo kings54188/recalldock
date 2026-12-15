@@ -4,11 +4,15 @@
 
 版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
 
-## 0.5.3 — 2026-12-15（Windows CI 跨平台断言修复）
+## 0.5.4 — 2026-12-15（Windows CI 跨平台断言修复）
 
-- **test(gateway)** stdio 启动失败断言验证缺失命令路径，不再依赖 Unix 专属的 `no such file` 文案，兼容 Windows 的可执行文件查找错误。
-- **release** 保留已推送的 `v0.5.2` tag；该版本因 Windows CI 失败未发布正式包，本版重新完成双平台 CI 与正式包验证。
+- **test(gateway)** stdio 启动失败断言验证缺失命令 basename，不再依赖 Unix 专属的 `no such file` 文案或平台相关的完整路径转义。
+- **release** 保留已推送的 `v0.5.2` 与 `v0.5.3` tags；`v0.5.3` 的 Windows CI 仍失败，未发布正式包。本版使用新 tag 完成双平台 CI 与正式包验证。
 - **compatibility** 生产代码、CLI/MCP 七工具、数据库 Schema 与安装回滚契约保持不变；DSH 专项为 SKIP。
+
+## 0.5.3 — 2026-12-15（未发布）
+
+- **release** `v0.5.3` annotated tag 已推送，但 Windows CI 的 stdio 启动错误断言仍失败；保留该 tag 及其 CI 记录，不发布正式包。
 
 ## 0.5.2 — 2026-12-15（Gateway 数据目录修复、质量门禁与路径安全）
 
