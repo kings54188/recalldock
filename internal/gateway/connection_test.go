@@ -60,7 +60,7 @@ func TestConnectReportsStdioLaunchCause(t *testing.T) {
 	if err == nil || !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("connect error = %v, want wrapped ErrUnavailable", err)
 	}
-	if !strings.Contains(err.Error(), "start stdio backend") || !strings.Contains(err.Error(), "no such file") {
+	if !strings.Contains(err.Error(), "start stdio backend") || !strings.Contains(err.Error(), rt.Command) {
 		t.Fatalf("connect error omitted concrete launch cause: %v", err)
 	}
 }
