@@ -3,8 +3,14 @@
 import argparse,concurrent.futures,hashlib,json,os,shutil,socket,sqlite3,subprocess,tempfile,time,urllib.request
 from pathlib import Path
 
+def nonempty_path(value: str) -> Path:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("path must not be empty or whitespace")
+    return Path(value)
+
+
 def main():
- p=argparse.ArgumentParser();p.add_argument('--binary',required=True,type=Path);p.add_argument('--work-dir',required=True,type=Path);p.add_argument('--report',required=True,type=Path);a=p.parse_args();binary=a.binary.resolve()
+ p=argparse.ArgumentParser();p.add_argument('--binary',required=True,type=Path);p.add_argument('--work-dir',required=True,type=nonempty_path);p.add_argument('--report',required=True,type=Path);a=p.parse_args();binary=a.binary.resolve()
  with tempfile.TemporaryDirectory(prefix='backup-',dir=a.work_dir) as tmp:
   root=Path(tmp);data=root/'data';env={k:v for k,v in os.environ.items() if not k.startswith(('RECALLDOCK_','ENGRAM_'))};env['RECALLDOCK_DATA_DIR']=str(data);env['HOME']=str(root)
   def run(*args,environment=env,ok=True):

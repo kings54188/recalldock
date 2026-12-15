@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 	"recalldock.local/recalldock/internal/retry"
+	"recalldock.local/recalldock/internal/store"
 )
 
 func TestGatewayStartupRetryRequiresDialRefusal(t *testing.T) {
@@ -36,6 +38,111 @@ func TestGatewayStartupRetryRequiresDialRefusal(t *testing.T) {
 	}
 }
 
+func TestRuntimeEnvironmentPreservesSelectedRecallDockDataDirectory(t *testing.T) {
+	t.Setenv("RECALLDOCK_DATA_DIR", filepath.Join(t.TempDir(), "selected-data"))
+
+	env, err := (Runtime{}).Environment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "RECALLDOCK_DATA_DIR=" + os.Getenv("RECALLDOCK_DATA_DIR")
+	for _, entry := range env {
+		if entry == want {
+			return
+		}
+	}
+	t.Fatalf("backend environment omitted selected data directory %q", want)
+}
+
+func TestConnectReportsStdioLaunchCause(t *testing.T) {
+	rt := Runtime{Type: "stdio", Command: filepath.Join(t.TempDir(), "missing-backend"), CWD: t.TempDir()}
+	_, err := connect(t.Context(), rt, t.TempDir())
+	if err == nil || !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("connect error = %v, want wrapped ErrUnavailable", err)
+	}
+	if !strings.Contains(err.Error(), "start stdio backend") || !strings.Contains(err.Error(), "no such file") {
+		t.Fatalf("connect error omitted concrete launch cause: %v", err)
+	}
+}
+
+func TestConnectReportsMCPInitializeCause(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err := connect(ctx, backendRuntime(t, "exit_before_init"), t.TempDir())
+	if err == nil || !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("connect error = %v, want wrapped ErrUnavailable", err)
+	}
+	if !strings.Contains(err.Error(), "MCP initialize") || !strings.Contains(err.Error(), "transport closed") {
+		t.Fatalf("connect error omitted initialize failure cause: %v", err)
+	}
+}
+
+func TestDiscoverRecallDockBackendUsesSelectedDataDirectory(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping CLI subprocess test in -short mode")
+	}
+	work := t.TempDir()
+	bin := filepath.Join(work, "recalldock")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := exec.Command("go", "build", "-o", bin, "./cmd/recalldock")
+	build.Dir = repoRoot
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build RecallDock backend: %v\n%s", err, out)
+	}
+
+	home, dataDir, root := filepath.Join(work, "home"), filepath.Join(work, "data"), filepath.Join(work, "project-root")
+	for _, dir := range []string{home, dataDir, root} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("RECALLDOCK_DATA_DIR", dataDir)
+	s, err := store.New(store.Config{DataDir: dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := s.CreateRegisteredProject("gateway-discover-project")
+	if err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	if _, err := s.BindProjectRoot(project.ID, root); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	rt := Runtime{Type: "stdio", Command: bin, Args: []string{"mcp", "--tools=agent", "--project", project.ID}, CWD: root, Env: map[string]string{"HOME": home}}
+	conn, err := connect(ctx, rt, root)
+	if err != nil {
+		t.Fatalf("discover backend with selected project: %v", err)
+	}
+	defer conn.Close()
+	tools, err := conn.Tools(ctx)
+	if err != nil || len(tools) == 0 {
+		t.Fatalf("MCP tools/list: tools=%d err=%v", len(tools), err)
+	}
+	result, err := conn.Call(ctx, mcp.CallToolRequest{Params: mcp.CallToolParams{Name: "mem_current_project", Arguments: map[string]any{}}})
+	if err != nil || result == nil || result.IsError || len(result.Content) == 0 {
+		t.Fatalf("MCP mem_current_project: result=%+v err=%v", result, err)
+	}
+	text, ok := mcp.AsTextContent(result.Content[0])
+	if !ok || !strings.Contains(text.Text, project.ID) {
+		t.Fatalf("backend used a different project store: result=%+v", result.Content[0])
+	}
+}
+
 func TestBackendProcess(t *testing.T) {
 	mode := os.Getenv("RECALLDOCK_GATEWAY_TEST_BACKEND")
 	if mode == "" {
@@ -49,6 +156,9 @@ func TestBackendProcess(t *testing.T) {
 		for {
 			time.Sleep(time.Hour)
 		}
+	}
+	if mode == "exit_before_init" {
+		os.Exit(7)
 	}
 	if mode == "gated" {
 		// Wait for the test to release this backend by creating the sentinel

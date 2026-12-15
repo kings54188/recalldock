@@ -5,15 +5,22 @@ import hashlib
 import json
 import os
 from pathlib import Path
+
 import subprocess
 import tempfile
 import tomllib
+
+def nonempty_path(value: str) -> Path:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("path must not be empty or whitespace")
+    return Path(value)
+
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--release',type=Path,required=True)
-    p.add_argument('--work-dir',type=Path,required=True)
+    p.add_argument('--work-dir',type=nonempty_path,required=True)
     p.add_argument('--report',type=Path,required=True)
     a=p.parse_args();release=a.release.resolve(strict=True);binary=release/'runtime/recalldock'
     hashes=lambda:{str(x.relative_to(release)):hashlib.sha256(x.read_bytes()).hexdigest() for x in release.rglob('*') if x.is_file()}

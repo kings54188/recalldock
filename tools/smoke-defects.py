@@ -4,10 +4,17 @@ import argparse
 import json
 import os
 from pathlib import Path
+
 import runpy
 import sqlite3
 import subprocess
 import tempfile
+
+def nonempty_path(value: str) -> Path:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("path must not be empty or whitespace")
+    return Path(value)
+
 
 MCP = runpy.run_path(str(Path(__file__).with_name("smoke-read-budget.py")))["MCP"]
 
@@ -15,7 +22,7 @@ MCP = runpy.run_path(str(Path(__file__).with_name("smoke-read-budget.py")))["MCP
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
-    parser.add_argument("--work-dir", type=Path, required=True)
+    parser.add_argument("--work-dir", type=nonempty_path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)

@@ -5,16 +5,23 @@ import hashlib
 import json
 import os
 from pathlib import Path
+
 import statistics
 import subprocess
 import tempfile
 from typing import Any
 
+def nonempty_path(value: str) -> Path:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("path must not be empty or whitespace")
+    return Path(value)
+
+
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--binary',type=Path,required=True)
-    p.add_argument('--work-dir',type=Path,required=True)
+    p.add_argument('--work-dir',type=nonempty_path,required=True)
     p.add_argument('--report',type=Path,required=True)
     p.add_argument('--fixture',type=Path,default=Path(__file__).resolve().parents[1]/'testdata/retrieval/bilingual-v1.json')
     p.add_argument('--compare',type=Path,default=None,help='previous report JSON to compute deltas against (same fixture only)')

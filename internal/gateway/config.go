@@ -398,7 +398,7 @@ func stdlibRuntimeGOOS() string { return runtime.GOOS }
 
 func (r Runtime) Environment() ([]string, error) {
 	values := map[string]string{}
-	baseVars := []string{"PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"}
+	baseVars := []string{"PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "RECALLDOCK_DATA_DIR", "RECALLDOCK_EXPECT_STORE_ID"}
 	if runtime.GOOS == "windows" {
 		baseVars = append(baseVars, "PATHEXT", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "HOMEDRIVE", "HOMEPATH")
 	}

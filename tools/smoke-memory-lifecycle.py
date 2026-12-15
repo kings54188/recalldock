@@ -4,16 +4,23 @@ import argparse
 import json
 import os
 from pathlib import Path
+
 import sqlite3
 import subprocess
 import tempfile
+
+def nonempty_path(value: str) -> Path:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("path must not be empty or whitespace")
+    return Path(value)
+
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, required=True)
     parser.add_argument('--upgrade-from', type=Path, required=True)
-    parser.add_argument('--work-dir', type=Path, required=True)
+    parser.add_argument('--work-dir', type=nonempty_path, required=True)
     parser.add_argument('--report', type=Path, required=True)
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)

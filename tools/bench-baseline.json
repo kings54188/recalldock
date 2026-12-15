@@ -1,0 +1,44 @@
+{
+  "benchmarks": {
+    "BenchmarkQualityNormalizeQuery": {
+      "B/op": 672.0,
+      "allocs/op": 3.0,
+      "ns/op": 1440.0
+    },
+    "BenchmarkQualityReadGzip": {
+      "B/op": 1227304.0,
+      "allocs/op": 28.0,
+      "ns/op": 223858.0
+    },
+    "BenchmarkQualitySearchPreview/ASCII": {
+      "B/op": 109685.0,
+      "allocs/op": 1493.0,
+      "ns/op": 2752685.0
+    },
+    "BenchmarkQualitySearchPreview/CJK": {
+      "B/op": 75602.0,
+      "allocs/op": 1063.0,
+      "ns/op": 2111886.0
+    },
+    "BenchmarkQualitySearchPreview/SingleCJK": {
+      "B/op": 100951.0,
+      "allocs/op": 1516.0,
+      "ns/op": 2770060.0
+    },
+    "BenchmarkQualitySearchTerms": {
+      "B/op": 1664.0,
+      "allocs/op": 44.0,
+      "ns/op": 5313.0
+    }
+  },
+  "environment": {
+    "GOARCH": "amd64",
+    "GOOS": "linux",
+    "GOVERSION": "go1.25.10",
+    "benchtime": "200ms",
+    "count": 5,
+    "cpu": 1,
+    "cpu_model": "11th Gen Intel(R) Core(TM) i5-1155G7 @ 2.50GHz"
+  },
+  "format": 1
+}

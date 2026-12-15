@@ -1,11 +1,28 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
+.DEFAULT_GOAL := templ
 
 TEMPL_VERSION := v0.3.1001
 TEMPL_CMD := go run github.com/a-h/templ/cmd/templ@$(TEMPL_VERSION)
 CORE_GO_PACKAGES := ./cmd/recalldock ./internal/opsstore ./internal/gateway ./internal/store ./internal/mcp ./internal/server ./internal/project
+QUALITY_GO_VERSION := $(shell sed -n 's/^go /go/p' go.mod)
+QUALITY_CMD := GOTOOLCHAIN=$(QUALITY_GO_VERSION) python3 -I -B tools/quality.py
 
-.PHONY: templ gate-fast gate-full export-dry
+.PHONY: templ gate-fast gate-full export-dry quality-bench quality-coverage quality-static quality-vuln
+
+# Each command prints its retained /tmp report path. These gates stay separate
+# so gate-fast remains offline after the normal Go dependency cache is warm.
+quality-bench:
+	$(QUALITY_CMD) bench
+
+quality-coverage:
+	$(QUALITY_CMD) coverage
+
+quality-static:
+	$(QUALITY_CMD) staticcheck
+
+quality-vuln:
+	$(QUALITY_CMD) vuln
 
 templ:
 	$(TEMPL_CMD) generate ./internal/cloud/dashboard/...
@@ -36,6 +53,8 @@ gate-fast:
 	test "$$count" -eq 3 || { echo "expected exactly 3 selective-memory SKILL.md files, got $$count"; exit 1; }
 	@echo "==> export tests"
 	@python3 -I -B tools/test_export_public.py
+	@echo "==> quality infrastructure regressions"
+	@python3 -I -B tools/test_quality.py
 	@echo "==> synthetic guard canary"
 	@python3 -I -B tools/guardcanary.py
 	@echo "==> private AI flow tests"
@@ -100,10 +119,10 @@ gate-full:
 	fi; \
 	echo "==> release source verification"; \
 	version="$$(sed -n 's/^## \([0-9][0-9.]*\).*/\1/p' CHANGELOG.md | head -n 1)"; \
-	if test -n "$$version" && test -z "$$(git status --porcelain)" && git rev-parse -q --verify "refs/tags/v$$version" >/dev/null; then \
+	if test -n "$$version" && test -z "$$(git status --porcelain)" && git rev-parse -q --verify "refs/tags/v$$version" >/dev/null && test "$$(git rev-parse "refs/tags/v$$version^{commit}")" = "$$(git rev-parse HEAD)"; then \
 		python3 -I -B tools/verify-release.py --version "$$version" --source-commit "$$(git rev-parse HEAD)" --tag-object "$$(git rev-parse "refs/tags/v$$version")" --source-only; \
 	else \
-		skip_msg="[GATE-SKIP:verify-release] skipped: dirty tree, untracked files, or missing v$$version annotated tag."; \
+		skip_msg="[GATE-SKIP:verify-release] skipped: dirty tree, untracked files, missing v$$version annotated tag, or tag does not point to HEAD."; \
 		echo "$$skip_msg"; \
 		printf '%s\n  -> Follow-up: covered by explicit verify-release.py after creating annotated tag v%s during release.\n' "$$skip_msg" "$${version:-<ver>}" >> "$$skips_file"; \
 	fi; \

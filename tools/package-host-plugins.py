@@ -5,15 +5,22 @@ import hashlib
 import json
 import os
 from pathlib import Path
+
 import re
 import shutil
 import subprocess
 import tempfile
 
+def nonempty_path(value: str) -> Path:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("path must not be empty or whitespace")
+    return Path(value)
+
+
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--version', required=True, help='new immutable version, e.g. 0.1.1')
-parser.add_argument('--output', required=True, type=Path, help='new, non-existing release directory')
+parser.add_argument('--output', required=True, type=nonempty_path, help='new, non-existing release directory')
 parser.add_argument('--require-clean', action='store_true', help='refuse formal packages without a clean committed checkout')
 args = parser.parse_args()
 if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]+)?', args.version):

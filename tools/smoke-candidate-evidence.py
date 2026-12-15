@@ -5,16 +5,23 @@ import hashlib
 import json
 import os
 from pathlib import Path
+
 import selectors
 import sqlite3
 import subprocess
 import tempfile
 
+def nonempty_path(value: str) -> Path:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("path must not be empty or whitespace")
+    return Path(value)
+
+
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--binary',required=True,type=Path)
-    p.add_argument('--work-dir',required=True,type=Path)
+    p.add_argument('--work-dir',required=True,type=nonempty_path)
     p.add_argument('--report',required=True,type=Path)
     a=p.parse_args();binary=a.binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix='candidate-evidence-',dir=a.work_dir) as temp:

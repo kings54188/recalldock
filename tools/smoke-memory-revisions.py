@@ -3,8 +3,14 @@
 import argparse,concurrent.futures,json,os,shutil,sqlite3,subprocess,tempfile
 from pathlib import Path
 
+def nonempty_path(value: str) -> Path:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("path must not be empty or whitespace")
+    return Path(value)
+
+
 def main():
- p=argparse.ArgumentParser();p.add_argument('--binary',required=True,type=Path);p.add_argument('--work-dir',required=True,type=Path);p.add_argument('--report',required=True,type=Path);a=p.parse_args();binary=a.binary.resolve()
+ p=argparse.ArgumentParser();p.add_argument('--binary',required=True,type=Path);p.add_argument('--work-dir',required=True,type=nonempty_path);p.add_argument('--report',required=True,type=Path);a=p.parse_args();binary=a.binary.resolve()
  with tempfile.TemporaryDirectory(prefix='revisions-',dir=a.work_dir) as tmp:
   base=Path(tmp);root=base/'project';root.mkdir();data=base/'data';outside=base/'outside';outside.mkdir()
   env={k:v for k,v in os.environ.items() if not k.startswith(('RECALLDOCK_','ENGRAM_'))};env['RECALLDOCK_DATA_DIR']=str(data)

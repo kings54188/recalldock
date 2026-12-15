@@ -5,10 +5,17 @@ import hashlib
 import json
 import os
 from pathlib import Path
+
 import runpy
 import subprocess
 import sys
 import tempfile
+
+def nonempty_path(value: str) -> Path:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("path must not be empty or whitespace")
+    return Path(value)
+
 
 BACKEND = r'''
 import json,sys
@@ -46,7 +53,7 @@ def measure(value):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--binary', type=Path, required=True)
-    p.add_argument('--work-dir', type=Path, required=True)
+    p.add_argument('--work-dir', type=nonempty_path, required=True)
     p.add_argument('--report', type=Path, required=True)
     p.add_argument('--compare', type=Path)
     a = p.parse_args()

@@ -62,33 +62,33 @@ Codex、Antigravity 与 Claude Code 的真实 Windows 交互会话尚未实测�
 
 ## 下载与快速安装
 
-> 本源码版本为 `0.5.1`。对应的 Linux 与 Windows 安装包见 [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.5.1)。
+> 本源码版本为 `0.5.2`。对应的 Linux 与 Windows 安装包见 [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.5.2)。
 
 > **从 0.3.x 升级需要停机。** 切换到 advisory lock 之前，请停止所有 RecallDock 进程。预检与回滚步骤见 [锁迁移文档](docs/ADVISORY-LOCKS.md)。
 
 ### Linux (`x86_64` / `amd64`)
 
-1. 下载 `recalldock_0.5.1_linux_amd64.tar.gz` 与 `checksums.txt`，校验文件完整性。
+1. 下载 `recalldock_0.5.2_linux_amd64.tar.gz` 与 `checksums.txt`，校验文件完整性。
    ```sh
    sha256sum -c checksums.txt --ignore-missing
    ```
 2. 解压到固定的版本目录（安装后会引用其中运行时，请勿放在临时目录后再删）：
    ```sh
    mkdir -p ~/.local/share/recalldock/releases
-   tar -xzf recalldock_0.5.1_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
-   mv ~/.local/share/recalldock/releases/recalldock_0.5.1_linux_amd64 ~/.local/share/recalldock/releases/0.5.1
+   tar -xzf recalldock_0.5.2_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
+   mv ~/.local/share/recalldock/releases/recalldock_0.5.2_linux_amd64 ~/.local/share/recalldock/releases/0.5.2
    ```
 3. 运行引导安装命令（自动识别当前发布包路径、HOME 和已安装宿主，展示完整变更摘要和自动备份目录，由你确认 `[y/N]` 后才执行受保护安装）：
    ```sh
-   python3 ~/.local/share/recalldock/releases/0.5.1/tools/install-local.py --interactive
+   python3 ~/.local/share/recalldock/releases/0.5.2/tools/install-local.py --interactive
    ```
    完成后运行 `recalldock version` 验证。脚本化无交互参数、自定义 `--host`、升级与回滚方式见 [docs/INSTALLATION.md](docs/INSTALLATION.md)。
 
 ### Windows (`x64` / `amd64` 原生 —— 无需 WSL2、无需管理员权限)
 
-1. 下载 `recalldock_0.5.1_windows_amd64.zip` 与 `checksums.txt`，在 PowerShell 中校验 SHA256。
+1. 下载 `recalldock_0.5.2_windows_amd64.zip` 与 `checksums.txt`，在 PowerShell 中校验 SHA256。
    ```powershell
-   $zip = "recalldock_0.5.1_windows_amd64.zip"
+   $zip = "recalldock_0.5.2_windows_amd64.zip"
    $actual = (Get-FileHash .\$zip -Algorithm SHA256).Hash.ToLower()
    $expected = ((Select-String -Path .\checksums.txt -Pattern "\b$([regex]::Escape($zip))$").Line -split '\s+')[0].ToLower()
    if ($actual -eq $expected) { "OK: SHA256 校验通过 ($actual)" } else { throw "SHA256 不匹配: $actual != $expected" }

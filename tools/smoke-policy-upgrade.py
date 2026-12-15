@@ -5,9 +5,16 @@ import hashlib
 import json
 import os
 from pathlib import Path
+
 import selectors
 import subprocess
 import tempfile
+
+def nonempty_path(value: str) -> Path:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("path must not be empty or whitespace")
+    return Path(value)
+
 
 
 class MCP:
@@ -30,7 +37,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--binary',type=Path,required=True)
     p.add_argument('--legacy-binary',type=Path,required=True)
-    p.add_argument('--work-dir',type=Path,required=True)
+    p.add_argument('--work-dir',type=nonempty_path,required=True)
     p.add_argument('--report',type=Path,required=True)
     p.add_argument('--mode',choices=['checked','tiered'],default='checked')
     a=p.parse_args();binary=a.binary.resolve(strict=True);legacy=a.legacy_binary.resolve(strict=True)

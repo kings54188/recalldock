@@ -12,6 +12,45 @@ permissions:
   contents: read
 
 jobs:
+  quality-infrastructure:
+    name: Quality Infrastructure
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.25.10"
+
+      - name: Run benchmark regression gate
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash tools/bench-ci.sh
+
+      - name: Run coverage report
+        run: python3 -I -B tools/quality.py coverage --out "$RUNNER_TEMP/recalldock-quality-coverage"
+
+      - name: Run staticcheck against reviewed baseline
+        run: python3 -I -B tools/quality.py staticcheck --out "$RUNNER_TEMP/recalldock-quality-static"
+
+      - name: Scan dependencies with govulncheck
+        # Existing debt is advisory until a separate dependency update; the
+        # scanner command itself still exits nonzero on vulnerabilities/errors.
+        continue-on-error: true
+        run: python3 -I -B tools/quality.py vuln --out "$RUNNER_TEMP/recalldock-quality-vuln"
+
+      - name: Upload quality reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-reports
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/recalldock-quality-*/
+
   linux-tests:
     name: Linux Tests
     runs-on: ubuntu-latest

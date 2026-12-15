@@ -5,10 +5,17 @@ import gzip
 import hashlib
 import json
 from pathlib import Path
+
 import re
 import subprocess
 import sys
 import tarfile
+
+def nonempty_path(value: str) -> Path:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("path must not be empty or whitespace")
+    return Path(value)
+
 
 
 def require_published_tag(root, version, commit):
@@ -27,7 +34,7 @@ def require_published_tag(root, version, commit):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--version', required=True)
-    p.add_argument('--output', required=True, type=Path)
+    p.add_argument('--output', required=True, type=nonempty_path)
     p.add_argument('--development', action='store_true', help='allow dirty source for isolated candidate testing only')
     p.add_argument('--publish-local', action='store_true', help='publish the verified offline artifact for a matching annotated local tag; no upload')
     a = p.parse_args()

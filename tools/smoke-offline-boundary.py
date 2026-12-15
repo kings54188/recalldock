@@ -3,8 +3,14 @@
 import argparse,http.server,json,os,selectors,socket,subprocess,tempfile,threading,time,urllib.request
 from pathlib import Path
 
+def nonempty_path(value: str) -> Path:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("path must not be empty or whitespace")
+    return Path(value)
+
+
 def main():
- p=argparse.ArgumentParser();p.add_argument('--binary',required=True,type=Path);p.add_argument('--work-dir',required=True,type=Path);p.add_argument('--report',required=True,type=Path);a=p.parse_args();binary=a.binary.resolve()
+ p=argparse.ArgumentParser();p.add_argument('--binary',required=True,type=Path);p.add_argument('--work-dir',required=True,type=nonempty_path);p.add_argument('--report',required=True,type=Path);a=p.parse_args();binary=a.binary.resolve()
  hits=[]
  class Observer(http.server.BaseHTTPRequestHandler):
   def do_GET(self):hits.append(('GET',self.path));self.send_response(200);self.end_headers();self.wfile.write(b'{}')

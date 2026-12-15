@@ -44,12 +44,12 @@ By default on native Windows, RecallDock keeps its binary, databases, and host c
 
 ## Guided Interactive Install (Recommended)
 
-> **Release Status**: `0.5.1` is the current public release; download the packages below from GitHub Releases.
+> **Release Status**: `0.5.2` is the current public release; download the packages below from GitHub Releases.
 
-1. Download `recalldock_0.5.1_windows_amd64.zip` and `checksums.txt` from [GitHub Releases](https://github.com/kings54188/recalldock/releases).
+1. Download `recalldock_0.5.2_windows_amd64.zip` and `checksums.txt` from [GitHub Releases](https://github.com/kings54188/recalldock/releases).
 2. Verify SHA256 against `checksums.txt` in PowerShell:
    ```powershell
-   $zip = "recalldock_0.5.1_windows_amd64.zip"
+   $zip = "recalldock_0.5.2_windows_amd64.zip"
    $actual = (Get-FileHash .\$zip -Algorithm SHA256).Hash.ToLower()
    $expected = ((Select-String -Path .\checksums.txt -Pattern "\b$([regex]::Escape($zip))$").Line -split '\s+')[0].ToLower()
    if ($actual -eq $expected) { "OK: SHA256 matches ($actual)" } else { throw "SHA256 mismatch: $actual != $expected" }
@@ -81,7 +81,7 @@ $PlanSha256 = "replace-with-plan-sha256"
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\install-windows.ps1 `
   -Hosts codex,claude-code `
   -Apply -ExpectedSha256 $PlanSha256 `
-  -BackupDir "$env:LOCALAPPDATA\RecallDock\install-backups\0.5.1"
+  -BackupDir "$env:LOCALAPPDATA\RecallDock\install-backups\0.5.2"
 ```
 
 ---

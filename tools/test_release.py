@@ -26,6 +26,20 @@ def load(name):
 
 
 class ReleaseTest(unittest.TestCase):
+    def test_builders_reject_empty_output_paths_before_side_effects(self):
+        for script in ('build-release', 'build-release-windows'):
+            builder = load(script)
+            for output in ('', '   '):
+                with self.subTest(script=script, output=repr(output)):
+                    with mock.patch.object(sys, 'argv', [
+                        script, '--version', '1.2.3-dev.1', '--output', output, '--development',
+                    ]):
+                        with mock.patch.object(builder.subprocess, 'check_output') as command:
+                            with self.assertRaises(SystemExit) as result:
+                                builder.main()
+                            self.assertEqual(result.exception.code, 2)
+                            command.assert_not_called()
+
     def test_release_workflow_keeps_downloads_and_outputs_outside_source_checkout(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text()
         for job in ('verify-packages', 'publish-draft'):

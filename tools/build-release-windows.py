@@ -5,10 +5,17 @@ import hashlib
 import json
 import os
 from pathlib import Path
+
 import re
 import shutil
 import subprocess
 import zipfile
+
+def nonempty_path(value: str) -> Path:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("path must not be empty or whitespace")
+    return Path(value)
+
 
 
 def require_published_tag(root, version, commit):
@@ -28,7 +35,7 @@ def main():
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--version', required=True)
-    parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--output', required=True, type=nonempty_path)
     parser.add_argument('--development', action='store_true')
     parser.add_argument('--publish-local', action='store_true')
     a = parser.parse_args()

@@ -5,12 +5,19 @@ import hashlib
 import json
 import os
 from pathlib import Path
+
 import queue
 import shutil
 import sqlite3
 import subprocess
 import threading
 import tempfile
+
+def nonempty_path(value: str) -> Path:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("path must not be empty or whitespace")
+    return Path(value)
+
 
 
 class RPC:
@@ -69,7 +76,7 @@ def main():
     parser.add_argument('--binary', type=Path, required=True)
     parser.add_argument('--plugin', type=Path, required=True)
     parser.add_argument('--agy', type=Path, default=shutil.which('agy'))
-    parser.add_argument('--work-dir', type=Path, required=True)
+    parser.add_argument('--work-dir', type=nonempty_path, required=True)
     parser.add_argument('--report', type=Path, required=True)
     args = parser.parse_args()
     for name in ('binary', 'plugin', 'agy', 'work_dir', 'report'):

@@ -5,17 +5,24 @@ import hashlib
 import json
 import os
 from pathlib import Path
+
 from typing import Any
 import runpy
 import sqlite3
 import subprocess
 import tempfile
 
+def nonempty_path(value: str) -> Path:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("path must not be empty or whitespace")
+    return Path(value)
+
+
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--binary', type=Path, required=True)
-    p.add_argument('--work-dir', type=Path, required=True)
+    p.add_argument('--work-dir', type=nonempty_path, required=True)
     p.add_argument('--report', type=Path, required=True)
     p.add_argument('--compare', type=Path)
     p.add_argument('--require-pass', action='store_true', help='exit nonzero if any admission safety/quality case fails')

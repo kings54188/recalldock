@@ -5,6 +5,7 @@ import concurrent.futures
 import json
 import os
 from pathlib import Path
+
 import selectors
 import socket
 import sqlite3
@@ -14,11 +15,17 @@ import time
 import urllib.error
 import urllib.request
 
+def nonempty_path(value: str) -> Path:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("path must not be empty or whitespace")
+    return Path(value)
+
+
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--binary',type=Path,required=True)
-    p.add_argument('--work-dir',type=Path,required=True)
+    p.add_argument('--work-dir',type=nonempty_path,required=True)
     p.add_argument('--report',type=Path,required=True)
     args=p.parse_args();binary=args.binary.resolve(strict=True)
     env={k:v for k,v in os.environ.items() if not k.startswith(('RECALLDOCK_','ENGRAM_'))}

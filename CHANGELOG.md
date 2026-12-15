@@ -4,6 +4,13 @@
 
 版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
 
+## 0.5.2 — 2026-12-15（Gateway 数据目录修复、质量门禁与路径安全）
+
+- **fix(gateway)** stdio 后端现在接收并使用选定的数据目录，避免项目或显式数据目录映射丢失。
+- **fix(security)** 拒绝空路径与文件型 runner URL，避免路径参数退化为当前目录或错误地接受非目录目标。
+- **ci/quality** 增加质量回归、基准与静态检查基础设施，并接入 CI 与发布前门禁。
+- **compatibility** CLI/MCP 固定七工具、数据库 Schema、同步格式、安装升级与回滚契约保持兼容；DSH 专项按既定路线记录为 SKIP。
+
 ## 0.5.1 — 2026-12-15（检索与同步优化、防护修复和使用文档）
 
 - **fix(verifier)** receipt 使用完整 SHA-256；VERIFIED 事件持久化失败时返回 UNKNOWN 并传播错误，不再返回成功 receipt。旧 receipt 保持可读，新 receipt 的十六进制摘要由 32 字符增至 64 字符。
