@@ -3,6 +3,7 @@
 | 示例 | 用途 |
 |---|---|
 | [隔离记忆演示](quickstart.md) | 新临时 HOME、项目与数据目录中 save → search（操作人 CLI 显式项目别名） |
+| [记忆维护](memory-maintenance.md) | 查看项目记忆评分、生成日期简报、运行健康检查、导入外部对话导出 |
 | [本地记忆后端](memory-gateway.md) | 将 RecallDock 记忆 MCP 登记到 Gateway，发现和调用检索工具 |
 | [Codex TOML](codex.config.toml) | 合入 `~/.codex/config.toml` 的最小 stdio 条目 |
 | [Claude Code JSON](claude-code.mcp.json) | 通过 `--mcp-config` 指定 |

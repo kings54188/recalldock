@@ -23,35 +23,33 @@ func decodeChunkJSON(r io.Reader) (ChunkData, error) {
 	if err != nil {
 		return chunk, err
 	}
-	if token != nil && token != json.Delim('{') {
+	if token != json.Delim('{') {
 		return chunk, fmt.Errorf("chunk must be an object")
 	}
-	if token != nil {
-		for dec.More() {
-			key, err := dec.Token()
-			if err != nil {
-				return chunk, err
-			}
-			switch strings.ToLower(key.(string)) {
-			case "sessions":
-				chunk.Sessions, err = decodeChunkArray[store.Session](dec)
-			case "observations":
-				chunk.Observations, err = decodeChunkArray[store.Observation](dec)
-			case "prompts":
-				chunk.Prompts, err = decodeChunkArray[store.Prompt](dec)
-			case "mutations":
-				chunk.Mutations, err = decodeChunkArray[store.SyncMutation](dec)
-			default:
-				var ignored json.RawMessage
-				err = dec.Decode(&ignored)
-			}
-			if err != nil {
-				return chunk, err
-			}
-		}
-		if _, err := dec.Token(); err != nil {
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
 			return chunk, err
 		}
+		switch strings.ToLower(key.(string)) {
+		case "sessions":
+			chunk.Sessions, err = decodeChunkArray[store.Session](dec)
+		case "observations":
+			chunk.Observations, err = decodeChunkArray[store.Observation](dec)
+		case "prompts":
+			chunk.Prompts, err = decodeChunkArray[store.Prompt](dec)
+		case "mutations":
+			chunk.Mutations, err = decodeChunkArray[store.SyncMutation](dec)
+		default:
+			var ignored json.RawMessage
+			err = dec.Decode(&ignored)
+		}
+		if err != nil {
+			return chunk, err
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return chunk, err
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		if err == nil {

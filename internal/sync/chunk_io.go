@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 var (
 	jsonMarshalChunk    = json.Marshal
 	jsonMarshalManifest = json.MarshalIndent
+	jsonEncodeChunkItem = func(encoder *json.Encoder, value any) error { return encoder.Encode(value) }
 )
 
 // ─── Manifest & Chunk Data ──────────────────────────────────────────────────
@@ -177,12 +179,23 @@ func writeChunkJSON(w io.Writer, chunk *ChunkData) error {
 		_, err := io.WriteString(w, "]")
 		return err
 	}
+	// Reuse the encoder's output buffer for each entity. json.Marshal returns a
+	// fresh byte slice per row; on large chunks that copy-heavy path creates a
+	// large volume of short-lived allocations. Encoder output is the same compact
+	// JSON followed by one newline, which is omitted to preserve the canonical
+	// chunk bytes and content-addressed ID.
+	var encoded bytes.Buffer
+	encoder := json.NewEncoder(&encoded)
 	write := func(v any) error {
-		b, err := jsonMarshalChunk(v)
-		if err != nil {
+		encoded.Reset()
+		if err := jsonEncodeChunkItem(encoder, v); err != nil {
 			return fmt.Errorf("marshal chunk: %w", err)
 		}
-		_, err = w.Write(b)
+		b := encoded.Bytes()
+		if len(b) == 0 || b[len(b)-1] != '\n' {
+			return fmt.Errorf("marshal chunk: encoder omitted trailing newline")
+		}
+		_, err := w.Write(b[:len(b)-1])
 		return err
 	}
 	if err := field("sessions", chunk.Sessions == nil, len(chunk.Sessions), func(i int) error { return write(chunk.Sessions[i]) }); err != nil {

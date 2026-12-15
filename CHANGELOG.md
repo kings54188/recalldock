@@ -4,6 +4,14 @@
 
 版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
 
+## 0.5.6 — 2026-12-15（实验记忆维护、外部导入与同步鲁棒性）
+
+- **perf(sync)** 优化轮 3 在流式同步分块编码中复用 JSON 编码缓冲区，降低重复分配。
+- **fix(sync)** fuzz 修复拒绝非对象流式分块，并保留稳健性回归语料。
+- **feat(experimental/store/diagnostic)** 新增 `recalldock memory score --project PROJECT` 只读排序与 `recalldock brief --project PROJECT` Markdown 简报（支持 `--since`、`--until`、`--limit`、`--output`）；新增 `recalldock doctor --check memory_health` 检查孤立关系、冲突关系和逾期复核。
+- **feat(experimental/import)** 新增 `recalldock import --format chatgpt|claude FILE` 与 `--format markdown FILE_OR_DIRECTORY`，将外部对话作为 `conversation` 记忆导入。既有 RecallDock JSON 导入 `recalldock import FILE.json` 保持可用。
+- **docs** 双语 README 和 `examples/` 补充评分、项目简报、外部对话导入及 `memory_health` 诊断用法；说明评分是有界排序提示，导入会保存对话正文。
+
 ## 0.5.5 — 2026-12-15（Go 依赖安全更新）
 
 - **security(deps)** 将 Go 工具链要求更新至 1.25.13，并升级 `pgx`、`klauspost/compress`、`x/net`、`x/sys`、`x/text`、`x/mod`、`x/sync` 与 `x/tools`，修复可达依赖漏洞。

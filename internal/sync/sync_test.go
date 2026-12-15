@@ -213,6 +213,7 @@ func writeLocalChunkFile(t *testing.T, dir, id string, chunk ChunkData) {
 func resetSyncTestHooks(t *testing.T) {
 	t.Helper()
 	origJSONMarshalChunk := jsonMarshalChunk
+	origJSONEncodeChunkItem := jsonEncodeChunkItem
 	origJSONMarshalManifest := jsonMarshalManifest
 	origOSCreateFile := osCreateFile
 	origGzipWriterFactory := gzipWriterFactory
@@ -230,6 +231,7 @@ func resetSyncTestHooks(t *testing.T) {
 
 	t.Cleanup(func() {
 		jsonMarshalChunk = origJSONMarshalChunk
+		jsonEncodeChunkItem = origJSONEncodeChunkItem
 		jsonMarshalManifest = origJSONMarshalManifest
 		osCreateFile = origOSCreateFile
 		gzipWriterFactory = origGzipWriterFactory
@@ -1427,8 +1429,8 @@ func TestExportErrors(t *testing.T) {
 		seedStoreForSync(t, s)
 		sy := New(s, t.TempDir())
 
-		jsonMarshalChunk = func(v any) ([]byte, error) {
-			return nil, fmt.Errorf("forced marshal error: %T", v)
+		jsonEncodeChunkItem = func(_ *json.Encoder, v any) error {
+			return fmt.Errorf("forced marshal error: %T", v)
 		}
 
 		if _, err := sy.Export("alice", ""); err == nil || !strings.Contains(err.Error(), "marshal chunk") {

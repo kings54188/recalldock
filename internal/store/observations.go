@@ -397,6 +397,35 @@ func (s *Store) RecentObservations(project, scope string, limit int) ([]Observat
 	return s.queryObservations(query, args...)
 }
 
+// ObservationsCreatedBetween returns active, non-deleted observations for an
+// explicit project and optional half-open creation-time range. Filtering is
+// performed in SQLite before the result limit so older in-range memories are
+// not displaced by newer out-of-range rows.
+func (s *Store) ObservationsCreatedBetween(project, since, until string, limit int) ([]Observation, error) {
+	project, _ = NormalizeProject(project)
+	if project == "" {
+		return nil, errProjectRequired
+	}
+	if limit <= 0 {
+		limit = s.cfg.MaxContextResults
+	}
+	query := `SELECT ` + observationSelectColumns + `
+		FROM observations o
+		WHERE o.deleted_at IS NULL AND o.archived_at IS NULL AND LOWER(o.project) = ?`
+	args := []any{project}
+	if since != "" {
+		query += ` AND datetime(o.created_at) >= datetime(?)`
+		args = append(args, since)
+	}
+	if until != "" {
+		query += ` AND datetime(o.created_at) < datetime(?)`
+		args = append(args, until)
+	}
+	query += ` ORDER BY datetime(o.created_at) DESC, o.id DESC LIMIT ?`
+	args = append(args, limit)
+	return s.queryObservations(query, args...)
+}
+
 func (s *Store) PinnedObservations(project, scope string) ([]Observation, error) {
 	project, _ = NormalizeProject(project)
 

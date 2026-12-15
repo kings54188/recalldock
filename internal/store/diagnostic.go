@@ -6,7 +6,48 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
+
+// MemoryHealthSnapshot is a read-only count of common memory maintenance issues.
+type MemoryHealthSnapshot struct {
+	ActiveObservations int `json:"active_observations"`
+	OrphanRelations    int `json:"orphan_relations"`
+	ConflictRelations  int `json:"conflict_relations"`
+	OverdueReviews     int `json:"overdue_reviews"`
+}
+
+// MemoryHealth returns aggregate counts without loading memory contents.
+func (s *Store) MemoryHealth(now time.Time, project string) (MemoryHealthSnapshot, error) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	project, _ = NormalizeProject(project)
+	project = strings.TrimSpace(project)
+	var out MemoryHealthSnapshot
+	filter := ""
+	args := []any{}
+	if project != "" {
+		filter = " AND ifnull(project,'')=?"
+		args = append(args, project)
+	}
+	if err := s.db.QueryRow(`SELECT count(*) FROM observations WHERE deleted_at IS NULL`+filter, args...).Scan(&out.ActiveObservations); err != nil {
+		return out, err
+	}
+	if err := s.db.QueryRow(`SELECT count(*) FROM memory_relations r LEFT JOIN observations a ON a.sync_id=r.source_id AND a.deleted_at IS NULL LEFT JOIN observations b ON b.sync_id=r.target_id AND b.deleted_at IS NULL WHERE (r.judgment_status=? OR a.id IS NULL OR b.id IS NULL)`, JudgmentStatusOrphaned).Scan(&out.OrphanRelations); err != nil {
+		return out, err
+	}
+	if err := s.db.QueryRow(`SELECT count(*) FROM memory_relations WHERE relation=? AND judgment_status!=?`, RelationConflictsWith, JudgmentStatusOrphaned).Scan(&out.ConflictRelations); err != nil {
+		return out, err
+	}
+	query := `SELECT count(*) FROM observations WHERE deleted_at IS NULL AND archived_at IS NULL AND review_after IS NOT NULL AND trim(review_after)!='' AND datetime(review_after) < datetime(?)` + filter
+	reviewArgs := []any{now.UTC().Format(time.RFC3339Nano)}
+	reviewArgs = append(reviewArgs, args...)
+	if err := s.db.QueryRow(query, reviewArgs...).Scan(&out.OverdueReviews); err != nil {
+		return out, err
+	}
+	return out, nil
+}
 
 // DiagnosticSessionEvidence is the read-only session projection used by
 // operational diagnostics. It intentionally avoids observation/prompt payloads.

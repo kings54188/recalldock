@@ -34,6 +34,7 @@ import (
 	"recalldock.local/recalldock/internal/cloud/remote"
 	"recalldock.local/recalldock/internal/cloud/syncguidance"
 	"recalldock.local/recalldock/internal/diagnostic"
+	"recalldock.local/recalldock/internal/externalimport"
 	"recalldock.local/recalldock/internal/mcp"
 	"recalldock.local/recalldock/internal/obsidian"
 	"recalldock.local/recalldock/internal/project"
@@ -705,6 +706,8 @@ func main() {
 		cmdBackup(cfg)
 	case "export":
 		cmdExport(cfg)
+	case "brief":
+		cmdBrief(cfg)
 	case "import":
 		cmdImport(cfg)
 	case "sync":
@@ -2164,10 +2167,51 @@ func cmdExport(cfg store.Config) {
 
 func cmdImport(cfg store.Config) {
 	if len(os.Args) < 3 {
-		fmt.Fprintln(os.Stderr, "usage: recalldock import <file.json>")
+		fmt.Fprintln(os.Stderr, "usage: recalldock import <file.json> | import --format chatgpt|claude|markdown <file-or-directory>")
 		exitFunc(1)
 	}
 
+	if os.Args[2] == "--format" {
+		if len(os.Args) != 5 {
+			fatal(errors.New("usage: recalldock import --format chatgpt|claude|markdown <file-or-directory>"))
+			return
+		}
+		format, path := os.Args[3], os.Args[4]
+		var data *store.ExportData
+		var err error
+		if format == "markdown" {
+			data, err = externalimport.ParseMarkdownBatch(path)
+		} else if format == "chatgpt" || format == "claude" {
+			var raw []byte
+			raw, err = os.ReadFile(path)
+			if err == nil {
+				data, err = externalimport.ParseJSON(raw, format+":"+filepath.Base(path))
+			}
+		} else {
+			err = fmt.Errorf("unsupported import format %q", format)
+		}
+		if err != nil {
+			fatal(err)
+			return
+		}
+		s, err := storeNew(cfg)
+		if err != nil {
+			fatal(err)
+			return
+		}
+		defer s.Close()
+		result, err := s.Import(data)
+		if err != nil {
+			fatal(err)
+			return
+		}
+		fmt.Printf("Imported %d conversations from %s\n  Sessions: %d\n  Observations: %d\n", len(data.Observations), path, result.SessionsImported, result.ObservationsImported)
+		return
+	}
+	if len(os.Args) != 3 {
+		fatal(errors.New("legacy JSON import accepts exactly one file"))
+		return
+	}
 	inFile := os.Args[2]
 	raw, err := os.ReadFile(inFile)
 	if err != nil {
@@ -3992,6 +4036,7 @@ Commands:
   guards             Runtime protection switches (status/enable/disable/set/allowlist/reset)
   backup [--json]    Verified private online SQLite snapshot (WAL-safe; no restore)
   export [file]      Operator JSON interchange (default recalldock-export.json)
+  brief              Project/time scoped Markdown memory summary; --project PROJECT
   import <file>      Operator JSON import; never automatic discovery/migration
   sync               Local .recalldock chunks only; --import/--status/--project/--all
   obsidian-export    SQLite to protected Markdown projection; --vault PATH

@@ -11,13 +11,38 @@ import (
 const (
 	CheckNonEnrolledSyncBacklog = "non_enrolled_sync_backlog"
 	CheckStaleOpenSessions      = "stale_open_sessions"
+	CheckMemoryHealth           = "memory_health"
 )
 
 type NonEnrolledSyncBacklogCheck struct{}
 type StaleOpenSessionsCheck struct{}
+type MemoryHealthCheck struct{}
 
 func (NonEnrolledSyncBacklogCheck) Code() string { return CheckNonEnrolledSyncBacklog }
 func (StaleOpenSessionsCheck) Code() string      { return CheckStaleOpenSessions }
+func (MemoryHealthCheck) Code() string           { return CheckMemoryHealth }
+
+func (MemoryHealthCheck) Run(ctx context.Context, scope Scope) (CheckResult, error) {
+	_ = ctx
+	snapshot, err := scope.Store.MemoryHealth(scope.Now, scope.Project)
+	if err != nil {
+		return CheckResult{}, err
+	}
+	evidence := map[string]any{"active_observations": snapshot.ActiveObservations, "orphan_relations": snapshot.OrphanRelations, "conflict_relations": snapshot.ConflictRelations, "overdue_reviews": snapshot.OverdueReviews}
+	findings := []Finding{}
+	if snapshot.OrphanRelations > 0 {
+		findings = append(findings, Finding{CheckID: CheckMemoryHealth, Severity: SeverityWarning, ReasonCode: "orphan_relations_detected", Message: "Memory relations reference missing or deleted observations.", Why: "Orphan links cannot provide reliable context.", Evidence: mustJSON(evidence), SafeNextStep: "Review `recalldock conflicts list --status orphaned`; repair only after confirming both endpoints.", RequiresConfirmation: true})
+	}
+	if snapshot.ConflictRelations > 0 {
+		findings = append(findings, Finding{CheckID: CheckMemoryHealth, Severity: SeverityWarning, ReasonCode: "conflict_relations_detected", Message: "Explicit memory conflict relations need review.", Why: "Conflicting claims can make retrieval ambiguous.", Evidence: mustJSON(evidence), SafeNextStep: "Review the conflict relations and update the relevant memories deliberately.", RequiresConfirmation: true})
+	}
+	if snapshot.OverdueReviews > 0 {
+		findings = append(findings, Finding{CheckID: CheckMemoryHealth, Severity: SeverityInfo, ReasonCode: "memory_reviews_overdue", Message: "Memories have passed their review date.", Why: "Scheduled review dates identify potentially outdated information.", Evidence: mustJSON(evidence), SafeNextStep: "Inspect `recalldock review list --status stale` and refresh only facts that remain relevant."})
+	}
+	result := resultFromFindings(CheckMemoryHealth, evidence, findings)
+	result.Evidence = mustJSON(evidence)
+	return result, nil
+}
 
 func (c NonEnrolledSyncBacklogCheck) Run(ctx context.Context, scope Scope) (CheckResult, error) {
 	_ = ctx

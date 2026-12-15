@@ -40,6 +40,7 @@
     "examples/README.md",
     "examples/quickstart.md",
     "examples/memory-gateway.md",
+    "examples/memory-maintenance.md",
     "examples/codex.config.toml",
     "examples/claude-code.mcp.json",
     "examples/antigravity.mcp.json",

@@ -42,6 +42,7 @@ func DefaultRegistry() Registry {
 		SyncMutationRequiredFieldsCheck{},
 		SQLiteLockContentionCheck{},
 		StaleOpenSessionsCheck{},
+		MemoryHealthCheck{},
 		StorePermissionsCheck{},
 		CandidateInboxCheck{},
 		SessionOriginCheck{},

@@ -38,6 +38,38 @@ func TestGatewayStartupRetryRequiresDialRefusal(t *testing.T) {
 	}
 }
 
+func TestFrameReaderRejectsOversizedFrame(t *testing.T) {
+	reader := newFrameReader(strings.NewReader(strings.Repeat("x", 9)+"\n"), 8)
+	if _, err := io.ReadAll(reader); !errors.Is(err, ErrFrameLimit) {
+		t.Fatalf("oversized frame error = %v, want ErrFrameLimit", err)
+	}
+}
+
+func FuzzGatewayFrameReader(f *testing.F) {
+	for _, seed := range []string{"{}\n", "\n", strings.Repeat("x", 32) + "\n", "{\"jsonrpc\":\"2.0\"}"} {
+		f.Add(seed, uint8(16))
+	}
+	f.Fuzz(func(t *testing.T, raw string, rawLimit uint8) {
+		if len(raw) > 1<<16 {
+			t.Skip()
+		}
+		limit := int(rawLimit)
+		if limit == 0 {
+			limit = 1
+		}
+		r := newFrameReader(strings.NewReader(raw), limit)
+		data, err := io.ReadAll(r)
+		for _, frame := range strings.Split(string(data), "\n") {
+			if frame != "" && len(frame)+1 > limit {
+				t.Fatalf("accepted frame of %d bytes with limit %d", len(frame)+1, limit)
+			}
+		}
+		if err != nil && !errors.Is(err, ErrFrameLimit) && !errors.Is(err, io.EOF) {
+			t.Fatalf("unexpected frame reader error: %v", err)
+		}
+	})
+}
+
 func TestRuntimeEnvironmentPreservesSelectedRecallDockDataDirectory(t *testing.T) {
 	t.Setenv("RECALLDOCK_DATA_DIR", filepath.Join(t.TempDir(), "selected-data"))
 

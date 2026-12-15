@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -82,4 +83,43 @@ func TestSimilarMemoryGroupsFindsNearDuplicates(t *testing.T) {
 		}
 	}
 	_ = first
+}
+
+func TestObservationsCreatedBetweenFiltersBeforeLimit(t *testing.T) {
+	cfg, err := DefaultConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.DataDir = t.TempDir()
+	s, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if err := s.CreateSession("range-session", "range-proj", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]int64, 0, 3)
+	for i := 0; i < 3; i++ {
+		id, err := s.AddObservation(AddObservationParams{SessionID: "range-session", Type: "experience", Title: fmt.Sprintf("range item %d", i), Content: "bounded range filtering test content", Project: "range-proj"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	for i, stamp := range []string{"2026-01-01 00:00:00", "2026-01-02 00:00:00", "2026-02-01 00:00:00"} {
+		if _, err := s.db.Exec(`UPDATE observations SET created_at=? WHERE id=?`, stamp, ids[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.ObservationsCreatedBetween("range-proj", "2026-01-01 00:00:00", "2026-01-03 00:00:00", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != ids[1] {
+		t.Fatalf("range result = %+v, want only newest in-range #%d", got, ids[1])
+	}
+	if _, err := s.ObservationsCreatedBetween("", "", "", 1); err == nil {
+		t.Fatal("empty project must be rejected")
+	}
 }

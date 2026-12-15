@@ -147,3 +147,45 @@ func TestSyncChunkJSONLRoundTripSyntheticProperties(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeChunkJSONRejectsNonObjects(t *testing.T) {
+	for _, raw := range []string{"null", "[]", "\"string\"", "42", "true"} {
+		if _, err := decodeChunkJSON(strings.NewReader(raw)); err == nil {
+			t.Errorf("decodeChunkJSON(%q) accepted a non-object", raw)
+		}
+	}
+}
+
+func FuzzSyncChunkDecoder(f *testing.F) {
+	for _, seed := range []string{
+		"{\"sessions\":[],\"observations\":[],\"prompts\":[]}",
+		"null", "[]", "\"object\"",
+		"{\"sessions\":null,\"SESSIONS\":[],\"unknown\":{\"nested\":[1,true,null]}}",
+		"{\"sessions\":[null]}", "{\"sessions\":{}}", "{\"mutations\":[{\"entity\":\"observation\",\"payload\":\"null\"}]}",
+		strings.Repeat("[", 120) + "0" + strings.Repeat("]", 120), "{} trailing",
+		string([]byte{'{', '"', 'x', '"', ':', 0xff, '}'}),
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		if len(raw) > 1<<20 {
+			t.Skip()
+		}
+		chunk, err := decodeChunkJSON(strings.NewReader(raw))
+		if err != nil {
+			return
+		}
+		encoded, err := json.Marshal(chunk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		roundTrip, err := decodeChunkJSON(bytes.NewReader(encoded))
+		if err != nil {
+			t.Fatalf("decoded chunk did not reparse: %v", err)
+		}
+		canonical, err := json.Marshal(roundTrip)
+		if err != nil || !bytes.Equal(encoded, canonical) {
+			t.Fatalf("chunk encoding was unstable: %v", err)
+		}
+	})
+}

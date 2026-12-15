@@ -20,6 +20,10 @@ func cmdMemory(cfg store.Config) {
 		cmdMemorySimilar(cfg)
 		return
 	}
+	if len(os.Args) >= 3 && os.Args[2] == "score" {
+		cmdMemoryScore(cfg)
+		return
+	}
 	if len(os.Args) >= 3 && os.Args[2] == "consolidate" {
 		cmdMemoryConsolidate(cfg)
 		return
@@ -37,7 +41,7 @@ func cmdMemory(cfg store.Config) {
 		return
 	}
 	if len(os.Args) < 4 {
-		fatal(errors.New("usage: recalldock memory <show|history|version|update|cooldown|similar|consolidate|sources> ID [options]"))
+		fatal(errors.New("usage: recalldock memory <show|history|version|update|cooldown|similar|score|consolidate|sources> ID [options]"))
 		return
 	}
 	sub := os.Args[2]
