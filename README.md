@@ -31,7 +31,7 @@ RecallDock solves this locally in one Go binary backed by two independent SQLite
 
 - **Long-Term Memory (`recalldock.db`)**: Stores filtered project decisions, conventions, and verified bugfixes so agents retrieve relevant facts on demand instead of guessing from raw chat history.
   - **Personal memory across projects (new in 0.3.28)**: Memories saved with `personal` scope are visible by default when you search from any project, so your own cross-project know-how follows you. `--scope project` still searches the current project only.
-- **Memory maintenance**: `memory score` ranks a project's memories by recency and recall activity, `brief` writes a date-scoped Markdown summary, `import` brings in ChatGPT/Claude JSON or Markdown exports as conversation memories, and `doctor --check memory_health` reports orphan links, explicit conflicts, and overdue reviews. See the [memory maintenance examples](examples/memory-maintenance.md).
+- **Memory maintenance**: `memory score` ranks a project's memories by recency and recall activity, `brief` writes a date-scoped Markdown summary, `timeline --project PROJECT` shows a chronological project view, `memory merge-suggestions --project PROJECT` offers read-only duplicate hints, and `projects health --project PROJECT` reports project-scoped health. `import` brings in ChatGPT/Claude JSON or Markdown exports as conversation memories, and `doctor --check memory_health` reports orphan links, explicit conflicts, and overdue reviews. See the [memory maintenance examples](examples/memory-maintenance.md).
 - **Work Continuity (`operations.db`) & Zero-Token Snapshots**: Tracks your active goal, verified summary, next steps, and blockers per project directory and task lane. Supports **4-host zero-token breakpoint capture** (`recalldock work capture`) for Antigravity, DSH, Claude Code, and Codex, plus a silent Gateway sidecar (`auto_snapshot`) that overwrites a single dedicated slot without clobbering formal checkpoints, visible via `work_read(view="history")`.
 - **Modular Runtime Guards**: Per-module, per-host, and per-project runtime toggles in `~/.recalldock/guards.json`, managed via `recalldock guards set` and inspected read-only via `recalldock doctor guards`—with no extra background daemons and no context injection into host transcripts. See [docs/GUARDS-V2.md](docs/GUARDS-V2.md).
 - **Multi-Agent Support**: Works with **Codex**, **Claude Code**, **Antigravity CLI (`agy`)**, and **DSH (DeepSeek Harness)** through each tool's native MCP and plugin/hook configuration, without locking you into a specific LLM provider or altering official agent updates.
@@ -63,33 +63,33 @@ A live interactive Windows session has not yet been run for Codex, Antigravity, 
 
 ## Download & Quick Install
 
-> This source tree is version `0.5.10`. For the corresponding Linux and Windows packages, see [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.5.10).
+> This source tree is version `0.5.12`. For the corresponding Linux and Windows packages, see [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.5.12).
 
 > **Upgrading from 0.3.x requires downtime.** Stop all RecallDock processes before switching to the new advisory locks. Follow the preflight and rollback steps in the [lock migration guide](docs/ADVISORY-LOCKS.md).
 
 ### Linux (`x86_64` / `amd64`)
 
-1. Download `recalldock_0.5.10_linux_amd64.tar.gz` and `checksums.txt`, then verify:
+1. Download `recalldock_0.5.12_linux_amd64.tar.gz` and `checksums.txt`, then verify:
    ```sh
    sha256sum -c checksums.txt --ignore-missing
    ```
 2. Extract to a permanent versioned directory (do not delete this directory later):
    ```sh
    mkdir -p ~/.local/share/recalldock/releases
-   tar -xzf recalldock_0.5.10_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
-   mv ~/.local/share/recalldock/releases/recalldock_0.5.10_linux_amd64 ~/.local/share/recalldock/releases/0.5.10
+   tar -xzf recalldock_0.5.12_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
+   mv ~/.local/share/recalldock/releases/recalldock_0.5.12_linux_amd64 ~/.local/share/recalldock/releases/0.5.12
    ```
 3. Run the guided installer (auto-detects your release path, home directory, and installed hosts, shows every change and automatic backup path, and asks `[y/N]` before modifying anything):
    ```sh
-   python3 ~/.local/share/recalldock/releases/0.5.10/tools/install-local.py --interactive
+   python3 ~/.local/share/recalldock/releases/0.5.12/tools/install-local.py --interactive
    ```
    Verify with `recalldock version`. For scripted non-interactive install, custom `--host` flags, upgrade, and rollback options, see [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
 ### Windows (`x64` / `amd64` Native — No WSL2 or Admin Required)
 
-1. Download `recalldock_0.5.10_windows_amd64.zip` and `checksums.txt`, then verify the SHA256 in PowerShell.
+1. Download `recalldock_0.5.12_windows_amd64.zip` and `checksums.txt`, then verify the SHA256 in PowerShell.
    ```powershell
-   $zip = "recalldock_0.5.10_windows_amd64.zip"
+   $zip = "recalldock_0.5.12_windows_amd64.zip"
    $actual = (Get-FileHash .\$zip -Algorithm SHA256).Hash.ToLower()
    $expected = ((Select-String -Path .\checksums.txt -Pattern "\b$([regex]::Escape($zip))$").Line -split '\s+')[0].ToLower()
    if ($actual -eq $expected) { "OK: SHA256 matches ($actual)" } else { throw "SHA256 mismatch: $actual != $expected" }

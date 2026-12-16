@@ -80,7 +80,7 @@ gate-full:
 	@python3 -I -B tools/test_release.py
 	@echo "==> Windows cross-build"
 	@GOOS=windows GOARCH=amd64 go build ./...
-	@tmp="$$(mktemp -d /tmp/recalldock-gate-full.XXXXXX)"; \
+	@tmp="$$(mktemp -d "$${TMPDIR:-/tmp}/recalldock-gate-full.XXXXXX")"; \
 	trap 'if test -n "$${tmp:-}" && test -d "$$tmp"; then rm -rf -- "$$tmp"; fi' EXIT; \
 	skips_file="$$tmp/skips.txt"; \
 	: > "$$skips_file"; \

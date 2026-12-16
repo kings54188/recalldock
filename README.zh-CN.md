@@ -31,7 +31,7 @@ RecallDock 用一个单二进制程序配合两个独立 SQLite 数据库在本�
 
 - **长期记忆（`recalldock.db`）**：保存经过筛选的项目知识、稳定决策与可复用修复方案，由 Agent 按当前任务需要精准检索。
   - **跨项目 `personal` 记忆默认可见（0.3.28 新增）**：以 `personal` 作用域保存的个人经验，在任意项目里检索时默认就能看到，换项目不用重新积累；显式 `--scope project` 仍只查当前项目。
-- **记忆维护**：`memory score` 按新近程度与召回活动为项目记忆排序；`brief` 生成可按日期筛选的 Markdown 简报；`import` 可将 ChatGPT/Claude JSON 或 Markdown 导出导入为对话记忆；`doctor --check memory_health` 检查孤立关系、显式冲突和逾期复核。详见[记忆维护示例](examples/memory-maintenance.md)。
+- **记忆维护**：`memory score` 按新近程度与召回活动为项目记忆排序；`brief` 生成日期范围 Markdown 简报；`timeline --project PROJECT` 查看项目记忆时间线；`memory merge-suggestions --project PROJECT` 提供只读重复合并建议；`projects health --project PROJECT` 汇总项目范围健康指标。`import` 可将 ChatGPT/Claude JSON 或 Markdown 导出导入为对话记忆；`doctor --check memory_health` 检查孤立关系、显式冲突和逾期复核。详见[记忆维护示例](examples/memory-maintenance.md)。
 - **任务接续（Work，`operations.db`）与零 Token 断点快照**：按项目目录与任务线保存目标、已验证摘要、下一步与阻塞点。支持四宿主（Antigravity / DSH / Claude Code / Codex）**零 Token 确定性断点快照**（`recalldock work capture`），以及 Gateway 静默旁路 `auto_snapshot`（单槽位就地覆写，不覆盖 formal checkpoint，可通过 `work_read(view="history")` 查看历史快照）。
 - **模块化运行期护栏**：通过 `~/.recalldock/guards.json` 提供逐模块、逐宿主与逐项目独立开关，配合 `recalldock guards set` 管理、用只读的 `recalldock doctor guards` 查看状态；零新增常驻进程，不向宿主上下文注入内容。详见 [docs/GUARDS-V2.md](docs/GUARDS-V2.md)。
 - **多 Agent 支持**：通过 Codex、Claude Code、Antigravity CLI（`agy`）与 DSH（DeepSeek Harness）各自官方支持的 MCP 及插件/Hook 接口接入，不绑定任何特定模型服务。
@@ -63,33 +63,33 @@ Codex、Antigravity 与 Claude Code 的真实 Windows 交互会话尚未实测�
 
 ## 下载与快速安装
 
-> 本源码版本为 `0.5.8`。对应的 Linux 与 Windows 安装包见 [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.5.8)。
+> 本源码版本为 `0.5.12`。对应的 Linux 与 Windows 安装包见 [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.5.12)。
 
 > **从 0.3.x 升级需要停机。** 切换到 advisory lock 之前，请停止所有 RecallDock 进程。预检与回滚步骤见 [锁迁移文档](docs/ADVISORY-LOCKS.md)。
 
 ### Linux (`x86_64` / `amd64`)
 
-1. 下载 `recalldock_0.5.8_linux_amd64.tar.gz` 与 `checksums.txt`，校验文件完整性。
+1. 下载 `recalldock_0.5.12_linux_amd64.tar.gz` 与 `checksums.txt`，校验文件完整性。
    ```sh
    sha256sum -c checksums.txt --ignore-missing
    ```
 2. 解压到固定的版本目录（安装后会引用其中运行时，请勿放在临时目录后再删）：
    ```sh
    mkdir -p ~/.local/share/recalldock/releases
-   tar -xzf recalldock_0.5.8_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
-   mv ~/.local/share/recalldock/releases/recalldock_0.5.8_linux_amd64 ~/.local/share/recalldock/releases/0.5.8
+   tar -xzf recalldock_0.5.12_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
+   mv ~/.local/share/recalldock/releases/recalldock_0.5.12_linux_amd64 ~/.local/share/recalldock/releases/0.5.12
    ```
 3. 运行引导安装命令（自动识别当前发布包路径、HOME 和已安装宿主，展示完整变更摘要和自动备份目录，由你确认 `[y/N]` 后才执行受保护安装）：
    ```sh
-   python3 ~/.local/share/recalldock/releases/0.5.8/tools/install-local.py --interactive
+   python3 ~/.local/share/recalldock/releases/0.5.12/tools/install-local.py --interactive
    ```
    完成后运行 `recalldock version` 验证。脚本化无交互参数、自定义 `--host`、升级与回滚方式见 [docs/INSTALLATION.md](docs/INSTALLATION.md)。
 
 ### Windows (`x64` / `amd64` 原生 —— 无需 WSL2、无需管理员权限)
 
-1. 下载 `recalldock_0.5.8_windows_amd64.zip` 与 `checksums.txt`，在 PowerShell 中校验 SHA256。
+1. 下载 `recalldock_0.5.12_windows_amd64.zip` 与 `checksums.txt`，在 PowerShell 中校验 SHA256。
    ```powershell
-   $zip = "recalldock_0.5.8_windows_amd64.zip"
+   $zip = "recalldock_0.5.12_windows_amd64.zip"
    $actual = (Get-FileHash .\$zip -Algorithm SHA256).Hash.ToLower()
    $expected = ((Select-String -Path .\checksums.txt -Pattern "\b$([regex]::Escape($zip))$").Line -split '\s+')[0].ToLower()
    if ($actual -eq $expected) { "OK: SHA256 校验通过 ($actual)" } else { throw "SHA256 不匹配: $actual != $expected" }

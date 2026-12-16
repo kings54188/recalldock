@@ -20,6 +20,10 @@ func cmdMemory(cfg store.Config) {
 		cmdMemorySimilar(cfg)
 		return
 	}
+	if len(os.Args) >= 3 && os.Args[2] == "merge-suggestions" {
+		cmdMemoryMergeSuggestions(cfg)
+		return
+	}
 	if len(os.Args) >= 3 && os.Args[2] == "score" {
 		cmdMemoryScore(cfg)
 		return

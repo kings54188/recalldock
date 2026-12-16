@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.12 — 2026-12-17（实验轮 3：项目记忆洞察）
+
+- **feat(experimental/cli)** 新增 `timeline --project PROJECT` 项目时间线、只读 `memory merge-suggestions --project PROJECT` 相似记忆合并建议，以及只读 `projects health --project PROJECT` 项目健康报告。
+- **test(store/cli)** 使用合成记录覆盖时间线范围与顺序、项目隔离、合并建议只读行为及健康评分确定性。
+- **docs** 双语 README 补充新命令说明，Linux 与 Windows 安装文档同步到 0.5.12；这些能力仍属实验功能。
+- **build** `gate-full` 临时目录跟随 `TMPDIR`，便于隔离构建环境。
+
+## 0.5.11 — 2026-12-16（ChatGPT 导入文本保留修复；实验记忆洞察）
+
+- **feat(experimental/cli)** Add project-scoped chronological `timeline --project`, read-only `memory merge-suggestions`, and heuristic `projects health` report commands. Existing `timeline <observation_id>` behavior remains available.
+- **test(store)** Cover project/time-range isolation and deterministic health scoring with synthetic records.
+- **docs** Describe the new commands in the bilingual README.
+
 本项目的所有重要变更记录在这里。提交信息遵循 [Conventional Commits](https://www.conventionalcommits.org/)。
 
 版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。

@@ -1937,8 +1937,13 @@ func cmdDeleteProject(cfg store.Config) {
 
 func cmdTimeline(cfg store.Config) {
 	if len(os.Args) < 3 {
-		fmt.Fprintln(os.Stderr, "usage: recalldock timeline <observation_id> [--before N] [--after N]")
+		fmt.Fprintln(os.Stderr, "usage: recalldock timeline <observation_id> [--before N] [--after N] | timeline --project PROJECT [--since DATE] [--until DATE] [--limit N] [--json]")
 		exitFunc(1)
+		return
+	}
+	if os.Args[2] == "--project" || strings.HasPrefix(os.Args[2], "--project=") {
+		cmdProjectTimeline(cfg)
+		return
 	}
 
 	obsID, err := strconv.ParseInt(os.Args[2], 10, 64)
@@ -2015,6 +2020,71 @@ func cmdTimeline(cfg store.Config) {
 		for _, e := range result.After {
 			fmt.Printf("  #%d [%s] %s — %s\n", e.ID, e.Type, e.Title, truncate(e.Content, 150))
 		}
+	}
+}
+
+func cmdProjectTimeline(cfg store.Config) {
+	options, err := parseCLIOptions(os.Args[2:], []string{"--project", "--since", "--until", "--limit"}, []string{"--json"})
+	if err != nil {
+		fatal(err)
+		return
+	}
+	project := strings.TrimSpace(options.Values["--project"])
+	if project == "" {
+		fatal(errors.New("timeline view requires --project PROJECT"))
+		return
+	}
+	since, err := parseBriefDate(options.Values["--since"], false)
+	if err != nil {
+		fatal(err)
+		return
+	}
+	until, err := parseBriefDate(options.Values["--until"], true)
+	if err != nil {
+		fatal(err)
+		return
+	}
+	if !since.IsZero() && !until.IsZero() && !since.Before(until) {
+		fatal(errors.New("--since must be before --until"))
+		return
+	}
+	limit, err := options.integer("--limit", 200, 1, 2000)
+	if err != nil {
+		fatal(err)
+		return
+	}
+	cfg.ReadOnly = true
+	s, err := storeNew(cfg)
+	if err != nil {
+		fatal(err)
+		return
+	}
+	defer s.Close()
+	project, err = s.ResolveExistingProject(project)
+	if err != nil {
+		fatal(err)
+		return
+	}
+	date := func(value time.Time) string {
+		if value.IsZero() {
+			return ""
+		}
+		return value.Format("2006-01-02 15:04:05")
+	}
+	entries, err := s.ProjectTimeline(project, date(since), date(until), limit)
+	if err != nil {
+		fatal(err)
+		return
+	}
+	if options.Flags["--json"] {
+		if err := writeCLIJSON(map[string]any{"project": project, "since": date(since), "until": date(until), "limit": limit, "count": len(entries), "entries": entries}); err != nil {
+			fatal(err)
+		}
+		return
+	}
+	fmt.Printf("Timeline: %s (%d entries)\n", project, len(entries))
+	for _, entry := range entries {
+		fmt.Printf("%s  #%d [%s] %s — %s\n", timeutil.FormatLocal(entry.CreatedAt), entry.ID, entry.Type, entry.Title, entry.Preview)
 	}
 }
 
@@ -2822,10 +2892,13 @@ func cmdProjects(cfg store.Config) {
 		cmdProjectsPrune(cfg)
 	case "list", "":
 		cmdProjectsList(cfg)
+	case "health":
+		cmdProjectHealth(cfg)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown projects subcommand: %s\n", subCmd)
 		fmt.Fprintln(os.Stderr, "usage: recalldock projects current [--directory PATH] [--json]")
 		fmt.Fprintln(os.Stderr, "usage: recalldock projects list")
+		fmt.Fprintln(os.Stderr, "usage: recalldock projects health --project PROJECT [--json]")
 		fmt.Fprintln(os.Stderr, "       recalldock projects consolidate [--all] [--dry-run]")
 		fmt.Fprintln(os.Stderr, "       recalldock projects consolidate --mapping FILE [--apply]")
 		fmt.Fprintln(os.Stderr, "       recalldock projects prune [--dry-run]")

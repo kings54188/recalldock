@@ -105,14 +105,31 @@ func (s *Store) SimilarMemoryGroups(project string, threshold float64, limit int
 		}
 		sort.Ints(members)
 		group := SimilarMemoryGroup{Score: 0}
+		longestIndex := members[0]
+		longest := -1
 		for _, index := range members {
-			group.Observations = append(group.Observations, docs[index].observation)
-			if best[index] > group.Score {
-				group.Score = best[index]
+			if length := len([]rune(docs[index].observation.Content)); length > longest {
+				longest = length
+				longestIndex = index
 			}
 		}
+		filtered := make([]int, 0, len(members))
+		for _, index := range members {
+			score := memorySimilarity(docs[longestIndex].tokens, docs[index].tokens)
+			if index != longestIndex && score < threshold {
+				continue
+			}
+			filtered = append(filtered, index)
+			group.Observations = append(group.Observations, docs[index].observation)
+			if score > group.Score {
+				group.Score = score
+			}
+		}
+		if len(filtered) < 2 {
+			continue
+		}
 		// Suggest the longest body as the seed for a refined target.
-		longest := -1
+		longest = -1
 		for _, observation := range group.Observations {
 			if length := len([]rune(observation.Content)); length > longest {
 				longest = length
