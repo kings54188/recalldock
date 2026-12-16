@@ -1,0 +1,4 @@
+[mcp_servers.recalldock_gateway]
+command = "/absolute/path/to/recalldock"
+args = ["gateway", "serve", "--host", "codex"]
+enabled = true

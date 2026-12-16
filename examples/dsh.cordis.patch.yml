@@ -1,0 +1,11 @@
+# BEGIN RECALLDOCK GATEWAY
+- insert:
+  - id: mcp-recalldock-gateway
+    name: "@deepseek-ai/dsh-mcp-client"
+    config:
+      serverName: recalldock_gateway
+      transport: stdio
+      command: /absolute/path/to/recalldock
+      args: [gateway, serve, --host, dsh]
+      failOnStartupError: true
+# END RECALLDOCK GATEWAY
