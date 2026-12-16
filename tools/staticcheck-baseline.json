@@ -1,0 +1,266 @@
+{
+  "findings": [
+    {
+      "code": "U1000",
+      "file": "cmd/recalldock/autosync_e2e_test.go",
+      "message": "func httpPushMutations is unused"
+    },
+    {
+      "code": "ST1005",
+      "file": "cmd/recalldock/host_event.go",
+      "message": "error strings should not be capitalized"
+    },
+    {
+      "code": "ST1005",
+      "file": "cmd/recalldock/host_event.go",
+      "message": "error strings should not be capitalized"
+    },
+    {
+      "code": "U1000",
+      "file": "cmd/recalldock/llm.go",
+      "message": "func llmBuildPrompt is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "cmd/recalldock/main.go",
+      "message": "var stdinScanner is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "cmd/recalldock/main.go",
+      "message": "func resolveServeSyncStatusProject is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "cmd/recalldock/main.go",
+      "message": "func migrateOrphanedDB is unused"
+    },
+    {
+      "code": "S1002",
+      "file": "cmd/recalldock/project_registry.go",
+      "message": "should omit comparison to bool constant, can be simplified to !confirm"
+    },
+    {
+      "code": "ST1005",
+      "file": "cmd/recalldock/setup_local.go",
+      "message": "error strings should not be capitalized"
+    },
+    {
+      "code": "S1039",
+      "file": "internal/cloud/autosync/manager_test.go",
+      "message": "unnecessary use of fmt.Sprintf"
+    },
+    {
+      "code": "S1030",
+      "file": "internal/cloud/cloudserver/admin_handlers_test.go",
+      "message": "should use createToken.Body.String() instead of string(createToken.Body.Bytes())"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/cloud/cloudserver/cloudserver.go",
+      "message": "func (*CloudServer).withAuthHandler is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/cloud/cloudstore/identity_storage_test.go",
+      "message": "func assertProjects is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/cloud/dashboard/dashboard_test.go",
+      "message": "func countElementsWithClass is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/cloud/dashboard/helpers.go",
+      "message": "func parsePagination is unused"
+    },
+    {
+      "code": "SA4032",
+      "file": "internal/continuity/lock_unix.go",
+      "message": "due to the file's build constraints, runtime.GOOS will never equal \"windows\""
+    },
+    {
+      "code": "SA4006",
+      "file": "internal/gateway/pool_connect_concurrency_test.go",
+      "message": "this value of server is never used"
+    },
+    {
+      "code": "SA4010",
+      "file": "internal/gateway/pool_lease_bound_test.go",
+      "message": "this result of append is never used, except maybe in other appends"
+    },
+    {
+      "code": "ST1005",
+      "file": "internal/guard/gateway_hook.go",
+      "message": "error strings should not end with punctuation or newlines"
+    },
+    {
+      "code": "ST1005",
+      "file": "internal/guard/gateway_hook.go",
+      "message": "error strings should not end with punctuation or newlines"
+    },
+    {
+      "code": "ST1005",
+      "file": "internal/guard/gateway_hook.go",
+      "message": "error strings should not end with punctuation or newlines"
+    },
+    {
+      "code": "ST1005",
+      "file": "internal/guard/gateway_hook.go",
+      "message": "error strings should not end with punctuation or newlines"
+    },
+    {
+      "code": "ST1005",
+      "file": "internal/guard/gateway_hook.go",
+      "message": "error strings should not end with punctuation or newlines"
+    },
+    {
+      "code": "ST1005",
+      "file": "internal/guard/gateway_hook.go",
+      "message": "error strings should not end with punctuation or newlines"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/store/fts_migration_interrupt_test.go",
+      "message": "func ftsTableExists is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/store/judge_by_semantic_test.go",
+      "message": "type fakeSemanticRunner is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/store/judge_by_semantic_test.go",
+      "message": "func (*fakeSemanticRunner).Compare is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/store/memory_recall.go",
+      "message": "func recallOrderWeight is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/store/memory_recall.go",
+      "message": "func cooldownPenalty is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/store/memory_recall.go",
+      "message": "func recencyBoost is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/store/refine.go",
+      "message": "func truncateUTF8 is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/store/relations.go",
+      "message": "type pairResult is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/store/retrieval_logic.go",
+      "message": "func reciprocalRank is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/store/scan_semantic_test.go",
+      "message": "type routingRunner is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/store/scan_semantic_test.go",
+      "message": "func (*routingRunner).Compare is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/store/schema.go",
+      "message": "func normalizeExistingSyncID is unused"
+    },
+    {
+      "code": "S1021",
+      "file": "internal/store/similarity.go",
+      "message": "should merge variable declaration with assignment on next line"
+    },
+    {
+      "code": "S1029",
+      "file": "internal/store/similarity.go",
+      "message": "should range over string, not []rune(string)"
+    },
+    {
+      "code": "SA6003",
+      "file": "internal/store/similarity.go",
+      "message": "should range over string, not []rune(string)"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/store/store_migration_test.go",
+      "message": "field sessionID is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/store/types.go",
+      "message": "var sessionOriginRank is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/store/types.go",
+      "message": "func strongerSessionOrigin is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/tui/operator.go",
+      "message": "func clipText is unused"
+    },
+    {
+      "code": "SA4006",
+      "file": "internal/tui/similar_test.go",
+      "message": "this value of updatedModel is never used"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/tui/styles.go",
+      "message": "var colorBase is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/tui/styles.go",
+      "message": "var colorSurface2 is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/tui/styles.go",
+      "message": "var colorTeal is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/tui/styles.go",
+      "message": "var colorAccentBg is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/tui/styles.go",
+      "message": "var colorWarnBg is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/tui/styles.go",
+      "message": "var searchHighlightStyle is unused"
+    },
+    {
+      "code": "U1000",
+      "file": "internal/tui/view.go",
+      "message": "func renderObservationState is unused"
+    },
+    {
+      "code": "SA4006",
+      "file": "internal/workcapture/observer.go",
+      "message": "this value of boundIsLive is never used"
+    }
+  ],
+  "format": 1,
+  "tool": "honnef.co/go/tools/cmd/staticcheck@v0.7.0"
+}

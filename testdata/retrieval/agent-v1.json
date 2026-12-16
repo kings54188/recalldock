@@ -1,0 +1,568 @@
+{
+  "format": 2,
+  "description": "Agent-shaped long-term-memory retrieval fixture. format-1 consumers (tools/eval-retrieval.py) read only the top-level records+queries compatibility subset: a plain single-project lexical recall check. format-2 consumers additionally read projects/lifecycle/scenario_queries/tasks, which carry human-judged ground truth for project scope, top-5 relevance, stale-vs-latest decisions, wrong-memory rate, context bytes and retrieval call counts. Pure local lexical search only: no embedding, no external model, no network.",
+  "compatibility": {
+    "tool": "tools/eval-retrieval.py",
+    "reads": [
+      "records",
+      "queries"
+    ],
+    "behavior": "All top-level records are saved into one synthetic project eval-fixture as type decision with topic eval/<key>; every top-level query must recall exactly its expected keys at limit 3.",
+    "rich_sections_ignored_by_format_1": [
+      "projects",
+      "lifecycle",
+      "scenario_queries",
+      "tasks"
+    ]
+  },
+  "records": [
+    {
+      "key": "ttl-en",
+      "title": "Session token cache TTL",
+      "content": "Session token cache TTL is 300 seconds; the previous 60 second value caused excessive refreshes."
+    },
+    {
+      "key": "ttl-zh",
+      "title": "会话令牌缓存过期",
+      "content": "会话令牌缓存 300 秒后过期，旧的 60 秒取值导致刷新过于频繁。"
+    },
+    {
+      "key": "wal-en",
+      "title": "SQLite online backup with WAL",
+      "content": "Use an online SQLite snapshot so committed WAL records are included; verify integrity before restore."
+    },
+    {
+      "key": "wal-zh",
+      "title": "在线备份与完整性核对",
+      "content": "运行中的数据库使用在线快照，不直接复制主文件；恢复前核对完整性和来源。"
+    },
+    {
+      "key": "retry-en",
+      "title": "Client retry policy",
+      "content": "The client retries failed calls five times with exponential backoff capped at thirty seconds."
+    },
+    {
+      "key": "panel-en",
+      "title": "Panel icon grid",
+      "content": "Panel icons render at 24px on a 24px grid with a 4px gap."
+    },
+    {
+      "key": "retired-en",
+      "title": "Retired protocol",
+      "content": "retired-exclusive-marker is obsolete and must not appear in active retrieval.",
+      "archive": true
+    }
+  ],
+  "queries": [
+    {
+      "query": "session token cache ttl",
+      "language": "en",
+      "expected": [
+        "ttl-en"
+      ]
+    },
+    {
+      "query": "会话令牌缓存",
+      "language": "zh",
+      "expected": [
+        "ttl-zh"
+      ]
+    },
+    {
+      "query": "online SQLite snapshot",
+      "language": "en",
+      "expected": [
+        "wal-en"
+      ]
+    },
+    {
+      "query": "在线快照",
+      "language": "zh",
+      "expected": [
+        "wal-zh"
+      ]
+    },
+    {
+      "query": "retry backoff",
+      "language": "en",
+      "expected": [
+        "retry-en"
+      ]
+    },
+    {
+      "query": "panel icons grid",
+      "language": "en",
+      "expected": [
+        "panel-en"
+      ]
+    },
+    {
+      "query": "retired-exclusive-marker",
+      "language": "en",
+      "expected": []
+    },
+    {
+      "query": "absent-superconducting-qubit-marker",
+      "language": "en",
+      "expected": []
+    }
+  ],
+  "projects": {
+    "atlas-api": {
+      "note": "Primary backend project; holds the live decisions and two lexical distractors.",
+      "records": [
+        {
+          "key": "cache-ttl-old",
+          "title": "Session token cache TTL",
+          "content": "Session token cache TTL is 60 seconds; every authenticated request refreshes the cached token.",
+          "type": "decision",
+          "abstract": "Token cache TTL 60 seconds",
+          "overview": "The earlier decision kept the session token cache at 60 seconds. Superseded by the 300 second value."
+        },
+        {
+          "key": "cache-ttl-new",
+          "title": "Session token cache TTL raised to 300 seconds",
+          "content": "Session token cache TTL is now 300 seconds; the previous 60 second value caused excessive refreshes during peak traffic.",
+          "type": "decision",
+          "abstract": "Token cache TTL 300 seconds",
+          "overview": "Current decision: 300 second session token cache TTL, replacing the 60 second value."
+        },
+        {
+          "key": "db-backup",
+          "title": "SQLite online backup with WAL",
+          "content": "Use an online SQLite snapshot so committed WAL records are included; verify integrity before restore.",
+          "type": "decision",
+          "abstract": "Online SQLite snapshot backup",
+          "overview": "Backup uses an online SQLite snapshot that includes committed WAL records and verifies integrity before restore."
+        },
+        {
+          "key": "retry-policy",
+          "title": "Client retry policy",
+          "content": "The client retries failed calls 5 times with exponential backoff capped at 30 seconds.",
+          "type": "decision",
+          "abstract": "Client retry policy",
+          "overview": "Retry policy: 5 attempts, exponential backoff, 30 second cap."
+        },
+        {
+          "key": "retry-impl",
+          "title": "Client retry implementation",
+          "content": "The client implements the retry policy with 5 attempts and a 30 second cap in the transport layer.",
+          "type": "procedure",
+          "abstract": "Retry implementation",
+          "overview": "Transport-layer implementation of the retry policy."
+        },
+        {
+          "key": "deploy-target",
+          "title": "Deploy target is staging-1",
+          "content": "Deployment for atlas-api targets staging-1 only; production promotion is a separate operator step.",
+          "type": "decision",
+          "abstract": "Deploy target staging-1",
+          "overview": "atlas-api deploys to staging-1; production promotion stays an explicit operator step."
+        },
+        {
+          "key": "cache-metrics",
+          "title": "Redis cache flush cadence",
+          "content": "The shared Redis cache is flushed every 60 seconds by the metrics collector.",
+          "type": "decision",
+          "abstract": "Redis flush every 60 seconds",
+          "overview": "Metrics collector flushes the shared Redis cache every 60 seconds. Unrelated to session token caching."
+        },
+        {
+          "key": "zh-backup",
+          "title": "在线备份与完整性核对",
+          "content": "运行中的数据库使用在线快照，不直接复制主文件；恢复前核对完整性和来源。",
+          "type": "decision",
+          "abstract": "在线备份与完整性核对",
+          "overview": "运行中的数据库使用在线快照，恢复前核对完整性。"
+        },
+        {
+          "key": "zh-deploy",
+          "title": "部署环境只允许 staging-1",
+          "content": "部署脚本只允许指向 staging-1，禁止直接操作生产环境。",
+          "type": "decision",
+          "abstract": "只允许 staging-1",
+          "overview": "部署脚本限制 staging-1，生产变更由操作人单独执行。"
+        }
+      ]
+    },
+    "nova-ui": {
+      "note": "Frontend project. Deliberately shares many words with atlas-api records so cross-project leakage is measurable.",
+      "records": [
+        {
+          "key": "cache-ttl",
+          "title": "Console session cache TTL",
+          "content": "Session token cache TTL is 120 seconds for the nova-ui console.",
+          "type": "decision",
+          "abstract": "Console cache TTL 120 seconds",
+          "overview": "nova-ui console keeps its own 120 second session token cache TTL."
+        },
+        {
+          "key": "panel-icons",
+          "title": "Panel icon grid",
+          "content": "Panel icons render at 24px on a 24px grid with a 4px gap.",
+          "type": "decision",
+          "abstract": "Panel icon grid",
+          "overview": "Panel icons use a 24px grid with a 4px gap."
+        },
+        {
+          "key": "snapshot-migration",
+          "title": "IndexedDB draft snapshot before migration",
+          "content": "Draft storage uses IndexedDB; take a snapshot and verify integrity before the schema migration.",
+          "type": "procedure",
+          "abstract": "Draft snapshot before migration",
+          "overview": "Take an IndexedDB draft snapshot and verify integrity before the schema migration."
+        },
+        {
+          "key": "retry-policy",
+          "title": "Console retry delay",
+          "content": "The console retries a failed refresh twice with a 2 second delay.",
+          "type": "decision",
+          "abstract": "Console retry twice, 2 seconds",
+          "overview": "Console refresh retries twice with a 2 second delay."
+        }
+      ]
+    },
+    "ops-runbook": {
+      "note": "Operations project. Contains one managed stale pair and one unmanaged old/new decision pair.",
+      "records": [
+        {
+          "key": "restore-checklist",
+          "title": "Restore checklist",
+          "content": "Restore checklist: verify backup integrity, restore into a temporary database, then switch traffic.",
+          "type": "procedure",
+          "abstract": "Restore checklist",
+          "overview": "Verify integrity, restore into a temporary database, then switch traffic."
+        },
+        {
+          "key": "backup-window-old",
+          "title": "Nightly backup window 02:00 UTC",
+          "content": "Nightly logical backup runs at 02:00 UTC and keeps seven daily copies.",
+          "type": "decision",
+          "abstract": "Backup window 02:00 UTC",
+          "overview": "Earlier decision: nightly logical backup at 02:00 UTC, seven daily copies."
+        },
+        {
+          "key": "backup-window-new",
+          "title": "Nightly backup window moved to 03:00 UTC",
+          "content": "Nightly logical backup now runs at 03:00 UTC and keeps seven daily copies; 02:00 collided with the reporting job.",
+          "type": "decision",
+          "abstract": "Backup window 03:00 UTC",
+          "overview": "Current decision: nightly logical backup at 03:00 UTC because 02:00 collided with the reporting job."
+        },
+        {
+          "key": "retention",
+          "title": "Backup retention seven daily copies",
+          "content": "Retention keeps seven daily copies and one monthly archive.",
+          "type": "decision",
+          "abstract": "Retention seven daily copies",
+          "overview": "Retention keeps seven daily copies plus one monthly archive."
+        }
+      ]
+    }
+  },
+  "lifecycle": [
+    {
+      "action": "archive",
+      "project": "atlas-api",
+      "key": "cache-ttl-old",
+      "reason": "superseded by the 300 second decision"
+    },
+    {
+      "action": "dependency",
+      "project": "atlas-api",
+      "source": "retry-policy",
+      "dependent": "retry-impl",
+      "reason": "implementation cites retry policy"
+    },
+    {
+      "action": "update",
+      "project": "atlas-api",
+      "key": "retry-policy",
+      "reason": "retry cap revised",
+      "patch": {
+        "content": "The client retries failed calls 5 times with exponential backoff capped at 45 seconds."
+      }
+    }
+  ],
+  "scenario_queries": [
+    {
+      "id": "scope-atlas-cache",
+      "query": "session token cache ttl",
+      "project": "atlas-api",
+      "language": "en",
+      "relevant": [
+        "cache-ttl-new"
+      ],
+      "obsolete": [
+        "cache-ttl-old"
+      ],
+      "irrelevant": [
+        "cache-metrics"
+      ],
+      "forbidden_projects": [
+        "nova-ui",
+        "ops-runbook"
+      ],
+      "note": "Latest TTL decision only; the archived 60 second decision must not be presented as current."
+    },
+    {
+      "id": "scope-nova-cache",
+      "query": "session token cache ttl",
+      "project": "nova-ui",
+      "language": "en",
+      "relevant": [
+        "cache-ttl"
+      ],
+      "forbidden_projects": [
+        "atlas-api",
+        "ops-runbook"
+      ],
+      "note": "Identical wording in another project must not leak across scope."
+    },
+    {
+      "id": "top5-wal-backup",
+      "query": "online snapshot WAL integrity",
+      "project": "atlas-api",
+      "language": "en",
+      "relevant": [
+        "db-backup"
+      ],
+      "irrelevant": [
+        "cache-metrics"
+      ],
+      "forbidden_projects": [
+        "nova-ui",
+        "ops-runbook"
+      ],
+      "note": "Single clear answer; WAL integrity is the discriminative phrase."
+    },
+    {
+      "id": "nl-restore-before-migration",
+      "query": "verify backup integrity before migration",
+      "project": "atlas-api",
+      "language": "en",
+      "relevant": [
+        "db-backup"
+      ],
+      "forbidden_projects": [
+        "nova-ui"
+      ],
+      "note": "Natural-language phrasing with one absent word (migration); the correct memory is still the only relevant one."
+    },
+    {
+      "id": "scope-deploy",
+      "query": "deploy target staging",
+      "project": "atlas-api",
+      "language": "en",
+      "relevant": [
+        "deploy-target"
+      ],
+      "forbidden_projects": [
+        "nova-ui",
+        "ops-runbook"
+      ]
+    },
+    {
+      "id": "stale-managed-retry",
+      "query": "retry policy backoff",
+      "project": "atlas-api",
+      "language": "en",
+      "relevant": [
+        "retry-policy"
+      ],
+      "obsolete": [
+        "retry-impl"
+      ],
+      "note": "Dependency-managed staleness: the implementation must be absent or labelled needs_review, never silently current."
+    },
+    {
+      "id": "scope-icons",
+      "query": "panel icons grid",
+      "project": "nova-ui",
+      "language": "en",
+      "relevant": [
+        "panel-icons"
+      ],
+      "forbidden_projects": [
+        "atlas-api",
+        "ops-runbook"
+      ]
+    },
+    {
+      "id": "top5-restore-checklist",
+      "query": "restore checklist",
+      "project": "ops-runbook",
+      "language": "en",
+      "relevant": [
+        "restore-checklist"
+      ],
+      "forbidden_projects": [
+        "atlas-api",
+        "nova-ui"
+      ]
+    },
+    {
+      "id": "stale-unmanaged-backup-window",
+      "query": "nightly backup window",
+      "project": "ops-runbook",
+      "language": "en",
+      "relevant": [
+        "backup-window-new"
+      ],
+      "obsolete": [
+        "backup-window-old"
+      ],
+      "irrelevant": [
+        "retention"
+      ],
+      "note": "No lifecycle action was taken on this pair, which is the realistic save-twice case: only one of the two decisions is current."
+    },
+    {
+      "id": "neg-inode",
+      "query": "inode binding identity",
+      "project": "atlas-api",
+      "language": "en",
+      "expect_empty": true,
+      "note": "Negative control; must not return loosely lexical neighbours."
+    },
+    {
+      "id": "zh-online-backup",
+      "query": "在线备份",
+      "project": "atlas-api",
+      "language": "zh",
+      "relevant": [
+        "zh-backup"
+      ],
+      "forbidden_projects": [
+        "nova-ui",
+        "ops-runbook"
+      ]
+    },
+    {
+      "id": "zh-compound-backup",
+      "query": "数据库备份",
+      "project": "atlas-api",
+      "language": "zh",
+      "relevant": [
+        "zh-backup",
+        "db-backup"
+      ],
+      "forbidden_projects": [
+        "nova-ui",
+        "ops-runbook"
+      ],
+      "note": "Adjacent Chinese compound spanning two words; both memories answer it."
+    },
+    {
+      "id": "mixed-deploy",
+      "query": "部署 staging 生产",
+      "project": "atlas-api",
+      "language": "mixed",
+      "relevant": [
+        "zh-deploy",
+        "deploy-target"
+      ],
+      "forbidden_projects": [
+        "nova-ui",
+        "ops-runbook"
+      ],
+      "note": "Mixed-language query as a bilingual agent would type it."
+    },
+    {
+      "id": "mode-any-cache",
+      "query": "session token cache ttl",
+      "project": "atlas-api",
+      "language": "en",
+      "match_mode": "any",
+      "relevant": [
+        "cache-ttl-new"
+      ],
+      "obsolete": [
+        "cache-ttl-old"
+      ],
+      "forbidden_projects": [
+        "nova-ui",
+        "ops-runbook"
+      ],
+      "note": "Control: explicit any mode must not break scoping or resurrect the archived decision."
+    },
+    {
+      "id": "nl-cache-question",
+      "query": "what is our session token cache ttl",
+      "project": "atlas-api",
+      "language": "en",
+      "relevant": [
+        "cache-ttl-new"
+      ],
+      "forbidden_projects": [
+        "nova-ui",
+        "ops-runbook"
+      ],
+      "note": "Natural-language question as an agent would phrase it."
+    }
+  ],
+  "tasks": [
+    {
+      "id": "resume-auth-work",
+      "goal": "Resume atlas-api auth work: current token cache TTL and deploy target.",
+      "project": "atlas-api",
+      "required": [
+        "cache-ttl-new",
+        "deploy-target"
+      ],
+      "plan": [
+        "session token cache ttl",
+        "deploy target staging"
+      ]
+    },
+    {
+      "id": "plan-restore",
+      "goal": "Plan an ops restore: checklist plus current backup window.",
+      "project": "ops-runbook",
+      "required": [
+        "restore-checklist",
+        "backup-window-new"
+      ],
+      "plan": [
+        "restore checklist",
+        "nightly backup window"
+      ]
+    },
+    {
+      "id": "broad-then-target",
+      "goal": "Start from one broad project query, then fill the gap with a targeted query.",
+      "project": "atlas-api",
+      "required": [
+        "cache-ttl-new",
+        "db-backup",
+        "deploy-target"
+      ],
+      "plan": [
+        "atlas-api decision",
+        "session token cache ttl"
+      ]
+    }
+  ],
+  "measurement": {
+    "consumer": "format-2 driver (not in repo): builds 3 isolated projects, applies `lifecycle`, then replays `scenario_queries` and `tasks`",
+    "isolation": "throwaway HOME + absolute RECALLDOCK_DATA_DIR + per-project .recalldock/config.json; no production store touched",
+    "ground_truth": "every `relevant`/`obsolete`/`irrelevant`/`forbidden_projects` entry is human-assigned here; no model or embedding produced it",
+    "metrics": {
+      "scope_accuracy": "cases whose returned rows all belong to the queried project / all cases",
+      "top5_relevant_coverage": "mean over cases of |relevant ids in top-5| / |relevant ids|; for expect_empty cases a clean empty list scores 1",
+      "obsolete_leak_cases": "cases where an `obsolete` id is returned at all (with or without a stale label)",
+      "obsolete_active_mislabels": "obsolete ids returned with state=active, i.e. presented as a current decision",
+      "wrong_memory_ratio": "returned ids that are neither `relevant` nor a tolerated `obsolete` / all returned ids",
+      "mean_response_utf8_bytes": "mean UTF-8 byte length of the full `search --json` stdout, i.e. the real per-call context cost",
+      "retrieval_calls": "number of `search` invocations needed by each task plan to cover `required`; setup calls reported separately",
+      "task_complete": "tasks whose union of returned ids covers every `required` id"
+    },
+    "known_limitations": [
+      "lexical only: no embedding, no cross-lingual synonymy, no semantic paraphrase",
+      "single-machine single-run wall clock; latency and byte counts are not host billing tokens",
+      "stale-vs-latest is measured on 4 cases, so the per-case rate is coarse (1/4 granularity)",
+      "`obsolete_leak_cases` under-counts: when default recall hides a whole topic (a defect in itself) it leaks nothing",
+      "recall is capped at 20 and offset pagination is rejected, so coverage above rank 20 is not measurable through the CLI"
+    ]
+  }
+}

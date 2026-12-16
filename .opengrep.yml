@@ -1,0 +1,29 @@
+rules:
+  - id: python-shell-true
+    languages: [python]
+    message: Avoid shell=True in repository automation.
+    severity: ERROR
+    pattern: subprocess.$FUNC(..., shell=True, ...)
+    paths:
+      include: [tools/*.py]
+      exclude: [tools/smoke-*.py, tools/test_*.py, tools/eval-*.py]
+
+  - id: python-os-system
+    languages: [python]
+    message: Avoid os.system in repository automation.
+    severity: ERROR
+    pattern: os.system(...)
+    paths:
+      include: [tools/*.py]
+      exclude: [tools/smoke-*.py, tools/test_*.py, tools/eval-*.py]
+
+  - id: python-dynamic-code-execution
+    languages: [python]
+    message: Avoid dynamic eval/exec in repository automation.
+    severity: ERROR
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+    paths:
+      include: [tools/*.py]
+      exclude: [tools/smoke-*.py, tools/test_*.py, tools/eval-*.py]
