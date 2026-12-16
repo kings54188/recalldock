@@ -1,6 +1,9 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -72,5 +75,35 @@ func TestCmdBriefIsProjectAndTimeScopedMarkdown(t *testing.T) {
 	}
 	if strings.Contains(out, "Other project secret") {
 		t.Fatalf("cross-project content leaked: %s", out)
+	}
+}
+
+func TestCmdBriefOutputIsPrivate(t *testing.T) {
+	cfg := testConfig(t)
+	s, err := store.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateSession("brief-private-session", "brief-private-project", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddObservation(store.AddObservationParams{SessionID: "brief-private-session", Type: "decision", Title: "Synthetic private fixture", Content: "Synthetic private content", Project: "brief-private-project"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(t.TempDir(), "brief.md")
+	withArgs(t, "recalldock", "brief", "--project", "brief-private-project", "--output", output)
+	_, stderr := captureOutput(t, func() { cmdBrief(cfg) })
+	if stderr != "" {
+		t.Fatalf("stderr = %q", stderr)
+	}
+	info, err := os.Stat(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); runtime.GOOS != "windows" && got != 0600 {
+		t.Fatalf("brief mode = %04o, want 0600", got)
 	}
 }

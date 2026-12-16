@@ -4,6 +4,12 @@
 
 版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
 
+## 0.5.7 — 2026-12-16（简报输出权限修复）
+
+- **fix(brief/permissions)** 新建 brief --output Markdown 简报使用 0600 权限，避免在常见 umask 022 下以 0644 暴露记忆正文（bughunt8 BUG-8-01）；已有输出文件权限保持原有行为。
+- **test(brief)** 新增私有简报输出回归验证；Unix 严格检查 0600，Windows 继续验证生成成功，原生 Windows 包与安装验收由 CI 执行。
+- **compatibility** CLI/MCP、数据库 Schema、同步格式和安装回滚契约保持兼容；Windows 不承诺 Unix 权限位语义。
+
 ## 0.5.6 — 2026-12-15（实验记忆维护、外部导入与同步鲁棒性）
 
 - **perf(sync)** 优化轮 3 在流式同步分块编码中复用 JSON 编码缓冲区，降低重复分配。

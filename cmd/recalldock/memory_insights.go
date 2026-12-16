@@ -231,7 +231,7 @@ func cmdBrief(cfg store.Config) {
 		fmt.Print(out.String())
 		return
 	}
-	if err := os.WriteFile(output, []byte(out.String()), 0644); err != nil {
+	if err := os.WriteFile(output, []byte(out.String()), 0600); err != nil {
 		fatal(err)
 		return
 	}
