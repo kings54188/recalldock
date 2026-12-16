@@ -125,7 +125,12 @@ func (s *Store) SimilarMemoryGroups(project string, threshold float64, limit int
 		if out[i].Score != out[j].Score {
 			return out[i].Score > out[j].Score
 		}
-		return len(out[i].Observations) > len(out[j].Observations)
+		if len(out[i].Observations) != len(out[j].Observations) {
+			return len(out[i].Observations) > len(out[j].Observations)
+		}
+		// RecentObservations is newest-first, so the first member is a stable
+		// representative for breaking otherwise identical group ties.
+		return out[i].Observations[0].ID > out[j].Observations[0].ID
 	})
 	if len(out) > limit {
 		out = out[:limit]

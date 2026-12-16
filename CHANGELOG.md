@@ -4,6 +4,12 @@
 
 版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
 
+## 0.5.9 — 2026-12-16（相似记忆分组排序稳定性）
+
+- **fix(store)** 相似记忆分组在得分和观察数量相同时，按最新观察 ID 降序稳定排序，确保应用结果数量限制前顺序可重复。
+- **test(store)** 新增相同得分分组多次检索、不同数量限制下保持稳定次序的回归测试。
+- **compatibility** CLI/MCP、数据库 Schema、同步格式和安装回滚契约保持兼容。
+
 ## 0.5.8 — 2026-12-16（Gateway live 参数校验）
 
 - **fix(gateway)** `Pool.Call` 在调用已发现的后端工具前，按当前 live input schema 校验参数对象；拒绝非对象参数与不符合 schema 的参数，避免 `agent` 信任模式绕过输入校验。后端未提供属性或必填字段的空 schema 仍保持兼容透传。
