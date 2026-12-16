@@ -35,21 +35,23 @@ func ParseJSON(raw []byte, source string) (*store.ExportData, error) {
 		}
 	}
 	data := newData()
-	for i, item := range roots {
+	for _, item := range roots {
 		var obj map[string]any
 		if err := json.Unmarshal(item, &obj); err != nil {
 			return nil, err
 		}
 		title := stringField(obj, "title", "name")
-		id := stableID(source, fmt.Sprintf("%d:%s", i, title))
-		started := firstNonEmpty(stringField(obj, "create_time", "created_at", "createdAt"), data.ExportedAt)
+		// Unknown creation times must not change on replay. The epoch denotes
+		// an unknown source date; ExportedAt still records this parse time.
+		started := normalizeTime(stringField(obj, "create_time", "created_at", "createdAt"), unknownCreatedAt)
 		parts := []string{}
+		provider := "claude"
 		if mapping, ok := obj["mapping"].(map[string]any); ok {
-			keys := make([]string, 0, len(mapping))
-			for k := range mapping {
-				keys = append(keys, k)
+			provider = "chatgpt"
+			keys, err := conversationPath(mapping, stringField(obj, "current_node"))
+			if err != nil {
+				return nil, fmt.Errorf("conversation %q: %w", title, err)
 			}
-			sort.Strings(keys)
 			for _, k := range keys {
 				node, _ := mapping[k].(map[string]any)
 				msg, _ := node["message"].(map[string]any)
@@ -91,6 +93,13 @@ func ParseJSON(raw []byte, source string) (*store.ExportData, error) {
 		if title == "" {
 			title = firstLine(content)
 		}
+		identity := stringField(obj, "uuid", "id", "conversation_id")
+		if identity == "" {
+			identity = "content:" + stableID(title, content)
+		} else {
+			identity = "id:" + identity
+		}
+		id := stableID(provider, identity)
 		appendConversation(data, id, title, content, started, source)
 	}
 	if len(data.Observations) == 0 {
@@ -140,7 +149,7 @@ func ParseMarkdownBatch(path string) (*store.ExportData, error) {
 				break
 			}
 		}
-		appendConversation(data, stableID(file, body), title, body, data.ExportedAt, "markdown")
+		appendConversation(data, stableID(file, body), title, body, unknownCreatedAt, "markdown")
 	}
 	if len(data.Observations) == 0 {
 		return nil, errors.New("no non-empty Markdown files found")
@@ -151,6 +160,65 @@ func ParseMarkdownBatch(path string) (*store.ExportData, error) {
 func newData() *store.ExportData {
 	return &store.ExportData{Version: "0.1.0", ExportedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 }
+
+const unknownCreatedAt = "1970-01-01T00:00:00Z"
+
+// ChatGPT mapping keys are opaque IDs. Follow the selected branch backwards,
+// then reverse it to recover conversation order without mixing alternate replies.
+func conversationPath(mapping map[string]any, current string) ([]string, error) {
+	if current == "" {
+		parents := map[string]bool{}
+		keys := make([]string, 0, len(mapping))
+		for key, raw := range mapping {
+			keys = append(keys, key)
+			if parent := stringField(asMap(raw), "parent"); parent != "" {
+				parents[parent] = true
+			}
+		}
+		if len(parents) == 0 {
+			// Preserve compatibility with flat exports that contain no graph.
+			sort.Slice(keys, func(i, j int) bool {
+				a := stringField(asMap(asMap(mapping[keys[i]])["message"]), "create_time")
+				b := stringField(asMap(asMap(mapping[keys[j]])["message"]), "create_time")
+				if a != b {
+					return a < b
+				}
+				return keys[i] < keys[j]
+			})
+			return keys, nil
+		}
+		for _, key := range keys {
+			if !parents[key] {
+				if current != "" {
+					return nil, errors.New("mapping has multiple branches but no current_node")
+				}
+				current = key
+			}
+		}
+		if current == "" {
+			return nil, errors.New("mapping has no terminal node")
+		}
+	}
+	seen := map[string]bool{}
+	path := []string{}
+	for current != "" {
+		if seen[current] {
+			return nil, errors.New("mapping parent cycle")
+		}
+		node, ok := mapping[current].(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("mapping node %q is missing or invalid", current)
+		}
+		seen[current] = true
+		path = append(path, current)
+		current = stringField(node, "parent")
+	}
+	for i, j := 0, len(path)-1; i < j; i, j = i+1, j-1 {
+		path[i], path[j] = path[j], path[i]
+	}
+	return path, nil
+}
+
 func appendConversation(d *store.ExportData, id, title, content, created, source string) {
 	created = normalizeTime(created, d.ExportedAt)
 	end := created
@@ -180,7 +248,13 @@ func extractText(v any) string {
 		out := []string{}
 		for _, p := range x {
 			if s, ok := p.(string); ok {
-				out = append(out, s)
+				if strings.TrimSpace(s) != "" {
+					out = append(out, s)
+				}
+			} else if m, ok := p.(map[string]any); ok {
+				if s := extractText(m); strings.TrimSpace(s) != "" {
+					out = append(out, s)
+				}
 			}
 		}
 		return strings.Join(out, "\n")

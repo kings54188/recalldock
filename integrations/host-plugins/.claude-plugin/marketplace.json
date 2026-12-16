@@ -7,7 +7,7 @@
     {
       "name": "recalldock",
       "description": "Local selective memory adapter",
-      "version": "0.5.8",
+      "version": "0.5.10",
       "source": "./plugins/claude-code"
     }
   ]

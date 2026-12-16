@@ -4,6 +4,19 @@
 
 版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
 
+## 0.5.11 — 2026-12-16（ChatGPT 导入文本保留修复）
+
+- **fix(import)** 解析 ChatGPT 导出的 `content.parts` 时保留对象片段中的 `text` 与 `content.text`，避免混合字符串/对象内容导入成功但正文静默丢失。
+- **test(import)** 增加混合片段回归覆盖，验证对象文本被保留。
+- **compatibility** CLI/MCP、数据库 Schema 与 RecallDock JSON 交换契约保持兼容。
+
+## 0.5.10 — 2026-12-16（外部对话导入重放稳定性）
+
+- **fix(import)** 外部对话导入使用上游会话 ID 稳定去重；来源缺少时间戳时使用固定未知值，避免相同内容重放时身份冲突；ChatGPT 映射按当前节点的 parent 链恢复顺序并忽略未选分支，拒绝损坏图。
+- **fix(import)** ChatGPT 导出的 `content.parts` 混合字符串和对象片段时，保留对象中的 `text` 与 `content.text`，避免导入成功但静默丢失正文。
+- **test(import)** 覆盖不同会话 UUID、乱序/改名重放、无时间戳稳定性、ChatGPT 分支顺序和图损坏输入。
+- **compatibility** CLI/MCP、数据库 Schema 和 RecallDock JSON 交换契约不变；JSON 外部会话身份算法变更，旧版本已导入记录不会迁移；旧 JSON 再导入可能产生副本，旧无时间戳 Markdown 再导入会报告身份冲突；缺失来源日期记为 `1970-01-01T00:00:00Z`。
+
 ## 0.5.9 — 2026-12-16（相似记忆分组排序稳定性）
 
 - **fix(store)** 相似记忆分组在得分和观察数量相同时，按最新观察 ID 降序稳定排序，确保应用结果数量限制前顺序可重复。
