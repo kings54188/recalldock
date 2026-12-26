@@ -12,13 +12,12 @@ import (
 // legacyObsRow holds the columns that exist in the pre-conflict-surfacing schema.
 // Only the columns that existed in the legacy DDL are captured here.
 type legacyObsRow struct {
-	syncID    string
-	sessionID string
-	obsType   string
-	title     string
-	content   string
-	project   string
-	scope     string
+	syncID  string
+	obsType string
+	title   string
+	content string
+	project string
+	scope   string
 }
 
 // newTestStoreWithLegacySchema creates a temporary SQLite database using the

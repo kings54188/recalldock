@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -553,15 +552,4 @@ func rawStoredTokenHash(ctx context.Context, db *sql.DB, tokenID string) (string
 		return "", err
 	}
 	return hash, nil
-}
-
-func assertProjects(t *testing.T, got []ProjectGrant, want []string) {
-	t.Helper()
-	projects := make([]string, 0, len(got))
-	for _, grant := range got {
-		projects = append(projects, grant.Project)
-	}
-	if !slices.Equal(projects, want) {
-		t.Fatalf("projects mismatch: got=%v want=%v", projects, want)
-	}
 }

@@ -202,7 +202,7 @@ func cmdConflictsShow(cfg store.Config) {
 	idStr := strings.TrimSpace(os.Args[3])
 	relID, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
-		fail("invalid_argument", fmt.Errorf("relation_id must be an integer: %v", err))
+		fail("invalid_argument", fmt.Errorf("relation_id must be an integer: %w", err))
 		return
 	}
 

@@ -350,17 +350,6 @@ func splitRefineSentence(line string) []string {
 	})
 }
 
-func truncateUTF8(value string, limit int) string {
-	if limit <= 0 || len(value) <= limit {
-		return value
-	}
-	cut := limit
-	for cut > 0 && !utf8.RuneStart(value[cut]) {
-		cut--
-	}
-	return value[:cut] + "\n…（草稿已截断）"
-}
-
 // SortedSkippedIDs makes the draft's skip list deterministic for callers that
 // render it (map order is otherwise random).
 func (d *RefineDraft) SortedSkippedIDs() []int64 {

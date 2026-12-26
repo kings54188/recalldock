@@ -378,22 +378,20 @@ func TestReleasedDuringCallDoesNotReturnDeadToken(t *testing.T) {
 	if _, _, err := p.Discover("test"); err != nil {
 		t.Fatalf("discover: %v", err)
 	}
-	reg, err := p.registry()
-	if err != nil {
+	if _, err := p.registry(); err != nil {
 		t.Fatalf("registry: %v", err)
 	}
-	server := reg.Servers["test"]
 
 	// strict trust needs an explicit read-only grant for this tool and root.
 	if _, err := p.Grant("test", GrantOptions{Tool: "echo", ReadOnly: true, Roots: []string{root}}); err != nil {
 		t.Fatalf("grant: %v", err)
 	}
 	// Re-read: Grant rewrote the registry.
-	reg, err = p.registry()
+	reg, err := p.registry()
 	if err != nil {
 		t.Fatalf("registry after grant: %v", err)
 	}
-	server = reg.Servers["test"]
+	server := reg.Servers["test"]
 
 	// Open a lease first so we hold its token.
 	l, err := p.acquire(context.Background(), "test", root, "s", server)

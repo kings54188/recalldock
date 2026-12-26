@@ -47,7 +47,7 @@ func TestSQLiteLockContentionBranches(t *testing.T) {
 			wantReason: "sqlite_lock_contention_detected",
 		},
 		{
-			name:       "probe failure is error",
+			name:       "unavailable probe remains error",
 			probeErr:   errors.New("probe unavailable"),
 			wantStatus: StatusError,
 			wantReason: "sqlite_lock_probe_failed",
@@ -68,6 +68,9 @@ func TestSQLiteLockContentionBranches(t *testing.T) {
 			}
 			if report.Status != tc.wantStatus || report.Checks[0].ReasonCode != tc.wantReason {
 				t.Fatalf("status=%s reason=%s report=%+v", report.Status, report.Checks[0].ReasonCode, report)
+			}
+			if tc.snapshot.CheckpointBusy > 0 && !strings.Contains(report.Checks[0].Findings[0].SafeNextStep, "resident WAL connection") {
+				t.Fatalf("busy WAL guidance should explain resident connections: %+v", report.Checks[0].Findings[0])
 			}
 		})
 	}

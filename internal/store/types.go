@@ -87,13 +87,6 @@ const (
 	SessionOriginHost     = "host"
 )
 
-var sessionOriginRank = map[string]int{
-	SessionOriginUnknown:  0,
-	SessionOriginModel:    1,
-	SessionOriginOperator: 2,
-	SessionOriginHost:     3,
-}
-
 // NormalizeSessionOrigin maps unknown/empty values to the explicit unknown
 // marker so new transports cannot silently inherit a trusted label.
 func NormalizeSessionOrigin(origin string) string {
@@ -107,17 +100,6 @@ func NormalizeSessionOrigin(origin string) string {
 	default:
 		return SessionOriginUnknown
 	}
-}
-
-// strongerSessionOrigin keeps the strongest recorded provenance when the same
-// session id is re-registered by another transport. It never downgrades.
-func strongerSessionOrigin(existing, incoming string) string {
-	existing = NormalizeSessionOrigin(existing)
-	incoming = NormalizeSessionOrigin(incoming)
-	if sessionOriginRank[incoming] > sessionOriginRank[existing] {
-		return incoming
-	}
-	return existing
 }
 
 var knownProjectMemoryTypes = map[string]struct{}{

@@ -289,7 +289,7 @@ func marshalConfigPreservingUnknown(path string, cfg GuardsFileConfig) ([]byte, 
 		return json.MarshalIndent(cfg, "", "  ")
 	}
 	merged := mergeGuardJSON(previous, next, reflect.TypeFor[GuardsFileConfig]())
-	return json.MarshalIndent(json.RawMessage(merged), "", "  ")
+	return json.MarshalIndent(merged, "", "  ")
 }
 
 func mergeGuardJSON(previous, next json.RawMessage, schema reflect.Type) json.RawMessage {

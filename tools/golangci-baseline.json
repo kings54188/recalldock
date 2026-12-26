@@ -1,0 +1,1831 @@
+{
+  "findings": [
+    {
+      "file": "cmd/recalldock/backup.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/candidates.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/candidates.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/cli_scope.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/cli_scope.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/cloud.go",
+      "linter": "errcheck",
+      "message": "Error return value of `cs.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/cloud.go",
+      "linter": "errcheck",
+      "message": "Error return value of `r.store.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/cloud.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/cloud.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/cloud.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/cloud.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/cloud.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/cloud.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/cloud.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/cloud_bootstrap.go",
+      "linter": "errcheck",
+      "message": "Error return value of `cs.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/cloud_daemon_probe.go",
+      "linter": "errcheck",
+      "message": "Error return value of `resp.Body.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/conflicts.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/conflicts.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/conflicts.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/conflicts.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/conflicts.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/doctor.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintln` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/doctor.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintln` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/doctor.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintln` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/doctor.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintln` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/doctor.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintln` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/doctor.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/doctor.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/doctor_guards.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintln` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/doctor_locks.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintf` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/doctor_locks.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintf` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/doctor_locks.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintf` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/doctor_locks.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintf` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/doctor_locks.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintln` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/doctor_locks.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintln` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/doctor_locks.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintln` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/experimental_round3.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/experimental_round3.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/gateway.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/gateway.go",
+      "linter": "errcheck",
+      "message": "Error return value of `ops.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/gateway.go",
+      "linter": "errcheck",
+      "message": "Error return value of `ops.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/gateway_scan.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/guards_cli.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintln` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/guards_cli.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintln` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/guards_cli.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintln` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/guards_cli.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintln` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/guards_cli.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintln` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/host_event.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintln` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/host_event.go",
+      "linter": "errcheck",
+      "message": "Error return value of `ops.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/host_event.go",
+      "linter": "errcheck",
+      "message": "Error return value of `ops.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/host_event.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/host_event.go",
+      "linter": "staticcheck",
+      "message": "ST1005: error strings should not be capitalized"
+    },
+    {
+      "file": "cmd/recalldock/host_event.go",
+      "linter": "staticcheck",
+      "message": "ST1005: error strings should not be capitalized"
+    },
+    {
+      "file": "cmd/recalldock/host_project_linux.go",
+      "linter": "errcheck",
+      "message": "Error return value of `lock.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/host_project_linux.go",
+      "linter": "errcheck",
+      "message": "Error return value of `syscall.Flock` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/main.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/memory.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/memory.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/memory.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/memory_consolidate.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/memory_consolidate.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/memory_insights.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/memory_insights.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/memory_lifecycle.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/memory_similar.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/project_bindings.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/project_registry.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/resources.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/resources.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/resources.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/setup_local.go",
+      "linter": "staticcheck",
+      "message": "ST1005: error strings should not be capitalized"
+    },
+    {
+      "file": "cmd/recalldock/ui.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/work_capture.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "cmd/recalldock/worklog.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.Close` is not checked"
+    },
+    {
+      "file": "internal/candidatehook/hook.go",
+      "linter": "errcheck",
+      "message": "Error return value of `response.Body.Close` is not checked"
+    },
+    {
+      "file": "internal/candidatehook/outbox.go",
+      "linter": "errcheck",
+      "message": "Error return value of `os.Remove` is not checked"
+    },
+    {
+      "file": "internal/cloud/cloudserver/admin_handlers.go",
+      "linter": "errcheck",
+      "message": "Error return value of `r.Body.Close` is not checked"
+    },
+    {
+      "file": "internal/cloud/cloudstore/audit_log.go",
+      "linter": "errcheck",
+      "message": "Error return value of `dbRows.Close` is not checked"
+    },
+    {
+      "file": "internal/cloud/cloudstore/cloudstore.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/cloud/cloudstore/cloudstore.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/cloud/cloudstore/cloudstore.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/cloud/cloudstore/cloudstore.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/cloud/cloudstore/cloudstore.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/cloud/cloudstore/cloudstore.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/cloud/cloudstore/dashboard_queries.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/cloud/cloudstore/dashboard_queries.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/cloud/cloudstore/identity.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/cloud/cloudstore/identity.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/cloud/cloudstore/identity.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/cloud/cloudstore/identity.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/cloud/cloudstore/identity.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/cloud/cloudstore/project_controls.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/cloud/remote/transport.go",
+      "linter": "errcheck",
+      "message": "Error return value of `resp.Body.Close` is not checked"
+    },
+    {
+      "file": "internal/cloud/remote/transport.go",
+      "linter": "errcheck",
+      "message": "Error return value of `resp.Body.Close` is not checked"
+    },
+    {
+      "file": "internal/cloud/remote/transport.go",
+      "linter": "errcheck",
+      "message": "Error return value of `resp.Body.Close` is not checked"
+    },
+    {
+      "file": "internal/cloud/remote/transport.go",
+      "linter": "errcheck",
+      "message": "Error return value of `resp.Body.Close` is not checked"
+    },
+    {
+      "file": "internal/cloud/remote/transport.go",
+      "linter": "errcheck",
+      "message": "Error return value of `resp.Body.Close` is not checked"
+    },
+    {
+      "file": "internal/continuity/lock_unix.go",
+      "linter": "errcheck",
+      "message": "Error return value of `df.Close` is not checked"
+    },
+    {
+      "file": "internal/gateway/config.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/gateway/connection.go",
+      "linter": "errcheck",
+      "message": "Error return value of `c.Close` is not checked"
+    },
+    {
+      "file": "internal/gateway/connection.go",
+      "linter": "errcheck",
+      "message": "Error return value of `c.Close` is not checked"
+    },
+    {
+      "file": "internal/gateway/connection.go",
+      "linter": "errcheck",
+      "message": "Error return value of `stdin.Close` is not checked"
+    },
+    {
+      "file": "internal/gateway/connection.go",
+      "linter": "errcheck",
+      "message": "Error return value of `stdin.Close` is not checked"
+    },
+    {
+      "file": "internal/gateway/connection.go",
+      "linter": "errcheck",
+      "message": "Error return value of `stdout.Close` is not checked"
+    },
+    {
+      "file": "internal/gateway/pool_call.go",
+      "linter": "errcheck",
+      "message": "Error return value of `conn.Close` is not checked"
+    },
+    {
+      "file": "internal/gateway/pool_discovery.go",
+      "linter": "errcheck",
+      "message": "Error return value of `conn.Close` is not checked"
+    },
+    {
+      "file": "internal/gateway/pool_discovery.go",
+      "linter": "errcheck",
+      "message": "Error return value of `conn.Close` is not checked"
+    },
+    {
+      "file": "internal/gateway/pool_discovery.go",
+      "linter": "errcheck",
+      "message": "Error return value of `conn.Close` is not checked"
+    },
+    {
+      "file": "internal/gateway/pool_lease.go",
+      "linter": "errcheck",
+      "message": "Error return value of `conn.Close` is not checked"
+    },
+    {
+      "file": "internal/gateway/pool_lease.go",
+      "linter": "errcheck",
+      "message": "Error return value of `conn.Close` is not checked"
+    },
+    {
+      "file": "internal/gateway/pool_lease.go",
+      "linter": "errcheck",
+      "message": "Error return value of `conn.Close` is not checked"
+    },
+    {
+      "file": "internal/gateway/pool_registry.go",
+      "linter": "errcheck",
+      "message": "Error return value of `directory.Close` is not checked"
+    },
+    {
+      "file": "internal/gateway/pool_registry.go",
+      "linter": "errcheck",
+      "message": "Error return value of `lock.Release` is not checked"
+    },
+    {
+      "file": "internal/gateway/pool_registry.go",
+      "linter": "errcheck",
+      "message": "Error return value of `os.Remove` is not checked"
+    },
+    {
+      "file": "internal/gateway/pool_registry.go",
+      "linter": "errcheck",
+      "message": "Error return value of `temp.Close` is not checked"
+    },
+    {
+      "file": "internal/gateway/pool_registry.go",
+      "linter": "errcheck",
+      "message": "Error return value of `temp.Close` is not checked"
+    },
+    {
+      "file": "internal/gateway/pool_registry.go",
+      "linter": "errcheck",
+      "message": "Error return value of `temp.Close` is not checked"
+    },
+    {
+      "file": "internal/guard/gateway_hook.go",
+      "linter": "staticcheck",
+      "message": "ST1005: error strings should not end with punctuation or newlines"
+    },
+    {
+      "file": "internal/guard/gateway_hook.go",
+      "linter": "staticcheck",
+      "message": "ST1005: error strings should not end with punctuation or newlines"
+    },
+    {
+      "file": "internal/guard/gateway_hook.go",
+      "linter": "staticcheck",
+      "message": "ST1005: error strings should not end with punctuation or newlines"
+    },
+    {
+      "file": "internal/guard/gateway_hook.go",
+      "linter": "staticcheck",
+      "message": "ST1005: error strings should not end with punctuation or newlines"
+    },
+    {
+      "file": "internal/guard/gateway_hook.go",
+      "linter": "staticcheck",
+      "message": "ST1005: error strings should not end with punctuation or newlines"
+    },
+    {
+      "file": "internal/guard/gateway_hook.go",
+      "linter": "staticcheck",
+      "message": "ST1005: error strings should not end with punctuation or newlines"
+    },
+    {
+      "file": "internal/obsidian/attachments.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/obsidian/attachments.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/obsidian/exporter.go",
+      "linter": "errcheck",
+      "message": "Error return value of `lock.Release` is not checked"
+    },
+    {
+      "file": "internal/obsidian/managed_note.go",
+      "linter": "errcheck",
+      "message": "Error return value of `dir.Close` is not checked"
+    },
+    {
+      "file": "internal/obsidian/managed_note.go",
+      "linter": "errcheck",
+      "message": "Error return value of `os.Remove` is not checked"
+    },
+    {
+      "file": "internal/obsidian/managed_note.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tmp.Close` is not checked"
+    },
+    {
+      "file": "internal/obsidian/managed_note.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tmp.Close` is not checked"
+    },
+    {
+      "file": "internal/obsidian/managed_note.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tmp.Close` is not checked"
+    },
+    {
+      "file": "internal/operatorui/server.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/operatorui/server.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintln` is not checked"
+    },
+    {
+      "file": "internal/operatorui/server.go",
+      "linter": "errcheck",
+      "message": "Error return value of `fmt.Fprintln` is not checked"
+    },
+    {
+      "file": "internal/opsstore/backup.go",
+      "linter": "errcheck",
+      "message": "Error return value of `db.Close` is not checked"
+    },
+    {
+      "file": "internal/opsstore/backup.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/opsstore/backup.go",
+      "linter": "errcheck",
+      "message": "Error return value of `os.RemoveAll` is not checked"
+    },
+    {
+      "file": "internal/opsstore/catalog.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/opsstore/catalog.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/opsstore/catalog.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/opsstore/checkpoints.go",
+      "linter": "errcheck",
+      "message": "Error return value of `conn.Close` is not checked"
+    },
+    {
+      "file": "internal/opsstore/checkpoints.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/opsstore/deterministic_snapshot.go",
+      "linter": "errcheck",
+      "message": "Error return value of `conn.Close` is not checked"
+    },
+    {
+      "file": "internal/opsstore/deterministic_snapshot.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/opsstore/exchange.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/opsstore/exchange.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/opsstore/host_sessions.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/opsstore/host_sessions.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/opsstore/host_sessions.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/opsstore/open.go",
+      "linter": "errcheck",
+      "message": "Error return value of `db.Close` is not checked"
+    },
+    {
+      "file": "internal/opsstore/open.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/opsstore/queries.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/opsstore/queries.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/opsstore/workspace.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/opsstore/workspace.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/opsstore/workspace.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/privatefs/owner_unix.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/project/binding.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/rabm/store.go",
+      "linter": "errcheck",
+      "message": "Error return value of `lf.Close` is not checked"
+    },
+    {
+      "file": "internal/server/server.go",
+      "linter": "errcheck",
+      "message": "Error return value of `(*encoding/json.Decoder).Decode` is not checked"
+    },
+    {
+      "file": "internal/server/server.go",
+      "linter": "errcheck",
+      "message": "Error return value of `(*encoding/json.Encoder).Encode` is not checked"
+    },
+    {
+      "file": "internal/server/server.go",
+      "linter": "errcheck",
+      "message": "Error return value of `(*encoding/json.Encoder).Encode` is not checked"
+    },
+    {
+      "file": "internal/setup/protocol.go",
+      "linter": "errcheck",
+      "message": "Error return value of `os.Remove` is not checked"
+    },
+    {
+      "file": "internal/setup/protocol.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tmp.Close` is not checked"
+    },
+    {
+      "file": "internal/setup/protocol.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tmp.Close` is not checked"
+    },
+    {
+      "file": "internal/setup/setup.go",
+      "linter": "errcheck",
+      "message": "Error return value of `os.Remove` is not checked"
+    },
+    {
+      "file": "internal/store/backup.go",
+      "linter": "errcheck",
+      "message": "Error return value of `os.RemoveAll` is not checked"
+    },
+    {
+      "file": "internal/store/candidate_auto.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/store/candidate_auto.go",
+      "linter": "errcheck",
+      "message": "Error return value of `os.Remove` is not checked"
+    },
+    {
+      "file": "internal/store/candidate_file_evidence.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/store/candidate_file_open_linux.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/store/candidate_file_open_linux.go",
+      "linter": "errcheck",
+      "message": "Error return value of `unix.Close` is not checked"
+    },
+    {
+      "file": "internal/store/candidate_file_open_linux.go",
+      "linter": "errcheck",
+      "message": "Error return value of `unix.Close` is not checked"
+    },
+    {
+      "file": "internal/store/candidate_file_open_linux.go",
+      "linter": "errcheck",
+      "message": "Error return value of `unix.Close` is not checked"
+    },
+    {
+      "file": "internal/store/candidate_file_open_linux.go",
+      "linter": "errcheck",
+      "message": "Error return value of `unix.Close` is not checked"
+    },
+    {
+      "file": "internal/store/candidate_file_open_linux.go",
+      "linter": "errcheck",
+      "message": "Error return value of `unix.Close` is not checked"
+    },
+    {
+      "file": "internal/store/candidate_file_open_linux.go",
+      "linter": "errcheck",
+      "message": "Error return value of `unix.Close` is not checked"
+    },
+    {
+      "file": "internal/store/candidate_sweep.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/store/candidates.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/cloud_upgrade.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/cloud_upgrade.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/store/cloud_upgrade.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/store/consolidation.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/deferred.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/deferred.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/deferred.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/deferred.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/deferred.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/dependencies.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/dependencies.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/dependencies.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/diagnostic.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/diagnostic.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/experimental_insights.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/export.go",
+      "linter": "errcheck",
+      "message": "Error return value of `dependencyRows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/export.go",
+      "linter": "errcheck",
+      "message": "Error return value of `obsRows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/export.go",
+      "linter": "errcheck",
+      "message": "Error return value of `promptRows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/export.go",
+      "linter": "errcheck",
+      "message": "Error return value of `resourceDependencyRows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/export.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/export.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/export.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/store/hierarchy.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/memory_archive.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/memory_recall.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/memory_recall.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/memory_recall.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/observation_cas.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/store/observation_cas.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/store/observation_history.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/observation_history.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/store/observation_history.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/store/observations.go",
+      "linter": "errcheck",
+      "message": "Error return value of `(*database/sql.Row).Scan` is not checked"
+    },
+    {
+      "file": "internal/store/observations.go",
+      "linter": "errcheck",
+      "message": "Error return value of `afterRows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/observations.go",
+      "linter": "errcheck",
+      "message": "Error return value of `beforeRows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/observations.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/path_platform.go",
+      "linter": "errcheck",
+      "message": "Error return value of `dir.Close` is not checked"
+    },
+    {
+      "file": "internal/store/project_binding_lifecycle.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/project_canonical.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/store/project_canonical.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/store/project_delete.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/project_delete.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/project_delete.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/project_delete.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/project_delete.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/project_delete.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/project_delete.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/project_delete.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/project_delete.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/project_prune.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/project_prune.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/project_prune.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/store/project_registry.go",
+      "linter": "errcheck",
+      "message": "Error return value of `lock.Release` is not checked"
+    },
+    {
+      "file": "internal/store/project_registry.go",
+      "linter": "errcheck",
+      "message": "Error return value of `os.Remove` is not checked"
+    },
+    {
+      "file": "internal/store/project_registry.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/project_registry.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tmp.Close` is not checked"
+    },
+    {
+      "file": "internal/store/project_registry.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tmp.Close` is not checked"
+    },
+    {
+      "file": "internal/store/projects.go",
+      "linter": "errcheck",
+      "message": "Error return value of `obsRows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/projects.go",
+      "linter": "errcheck",
+      "message": "Error return value of `promptRows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/projects.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/projects.go",
+      "linter": "errcheck",
+      "message": "Error return value of `sessRows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/prompts.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/prompts.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/read_budget.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/store/refine.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/store/relations.go",
+      "linter": "errcheck",
+      "message": "Error return value of `obsRows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/relations.go",
+      "linter": "errcheck",
+      "message": "Error return value of `obsRows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/relations.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/relations.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/relations.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/resource_dependencies.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/resource_dependencies.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/retrieval.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/retrieval.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/schema.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/schema.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/schema.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/schema.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/schema.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/store/scoped_stats.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/store/search.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tkRows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_index.go",
+      "linter": "errcheck",
+      "message": "Error return value of `conn.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_index.go",
+      "linter": "errcheck",
+      "message": "Error return value of `obsRows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_index.go",
+      "linter": "errcheck",
+      "message": "Error return value of `obsRows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_index.go",
+      "linter": "errcheck",
+      "message": "Error return value of `ranked.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_index.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_index.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_index.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_index.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_index.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_index.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_index.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_index.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_index.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_preview.go",
+      "linter": "errcheck",
+      "message": "Error return value of `cache.index.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_preview.go",
+      "linter": "errcheck",
+      "message": "Error return value of `conn.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_preview.go",
+      "linter": "errcheck",
+      "message": "Error return value of `conn.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_preview.go",
+      "linter": "errcheck",
+      "message": "Error return value of `index.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_preview.go",
+      "linter": "errcheck",
+      "message": "Error return value of `indexTx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_preview.go",
+      "linter": "errcheck",
+      "message": "Error return value of `insertDocument.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_preview.go",
+      "linter": "errcheck",
+      "message": "Error return value of `insertOrdering.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_preview.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_preview.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_preview.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_preview.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_preview.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_cjk_preview.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_substring_fallback.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/search_suggestions.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/sessions.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/sessions.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/sessions.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/stats.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/stats.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/store.go",
+      "linter": "errcheck",
+      "message": "Error return value of `s.cjkPreview.index.Close` is not checked"
+    },
+    {
+      "file": "internal/store/store.go",
+      "linter": "rowserrcheck",
+      "message": "rows.Err must be checked"
+    },
+    {
+      "file": "internal/store/store.go",
+      "linter": "rowserrcheck",
+      "message": "rows.Err must be checked"
+    },
+    {
+      "file": "internal/store/sync.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/sync.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/sync.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/sync.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/sync.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/timestamps.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/timestamps.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/store/transactions.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tx.Rollback` is not checked"
+    },
+    {
+      "file": "internal/sync/chunk_stream.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/sync/compression.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/sync/compression.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/sync/transport.go",
+      "linter": "errcheck",
+      "message": "Error return value of `chunksRoot.Close` is not checked"
+    },
+    {
+      "file": "internal/sync/transport.go",
+      "linter": "errcheck",
+      "message": "Error return value of `chunksRoot.Remove` is not checked"
+    },
+    {
+      "file": "internal/sync/transport.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/sync/transport.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/sync/transport.go",
+      "linter": "errcheck",
+      "message": "Error return value of `root.Close` is not checked"
+    },
+    {
+      "file": "internal/sync/transport.go",
+      "linter": "errcheck",
+      "message": "Error return value of `root.Close` is not checked"
+    },
+    {
+      "file": "internal/sync/transport.go",
+      "linter": "errcheck",
+      "message": "Error return value of `root.Remove` is not checked"
+    },
+    {
+      "file": "internal/version/check.go",
+      "linter": "errcheck",
+      "message": "Error return value of `resp.Body.Close` is not checked"
+    },
+    {
+      "file": "internal/workcapture/antigravity.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/workcapture/claude.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/workcapture/codex.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/workcapture/dsh.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/workcapture/locate_antigravity.go",
+      "linter": "errcheck",
+      "message": "Error return value of `db.Close` is not checked"
+    },
+    {
+      "file": "internal/workcapture/locate_antigravity.go",
+      "linter": "errcheck",
+      "message": "Error return value of `db.Close` is not checked"
+    },
+    {
+      "file": "internal/workcapture/locate_antigravity.go",
+      "linter": "errcheck",
+      "message": "Error return value of `db.Close` is not checked"
+    },
+    {
+      "file": "internal/workcapture/locate_antigravity.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/workcapture/locate_antigravity.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/workcapture/locate_antigravity.go",
+      "linter": "errcheck",
+      "message": "Error return value of `rows.Close` is not checked"
+    },
+    {
+      "file": "internal/workcapture/locate_claude.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/workcapture/locate_codex.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/workcapture/locate_dsh.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/worklog/worklog.go",
+      "linter": "errcheck",
+      "message": "Error return value of `dir.Close` is not checked"
+    },
+    {
+      "file": "internal/worklog/worklog.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/worklog/worklog.go",
+      "linter": "errcheck",
+      "message": "Error return value of `f.Close` is not checked"
+    },
+    {
+      "file": "internal/worklog/worklog.go",
+      "linter": "errcheck",
+      "message": "Error return value of `lock.Release` is not checked"
+    },
+    {
+      "file": "internal/worklog/worklog.go",
+      "linter": "errcheck",
+      "message": "Error return value of `os.Remove` is not checked"
+    },
+    {
+      "file": "internal/worklog/worklog.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tmp.Close` is not checked"
+    },
+    {
+      "file": "internal/worklog/worklog.go",
+      "linter": "errcheck",
+      "message": "Error return value of `tmp.Close` is not checked"
+    }
+  ],
+  "format": 1,
+  "tool": "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0"
+}

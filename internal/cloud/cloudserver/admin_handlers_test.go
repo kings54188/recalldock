@@ -358,7 +358,7 @@ func TestAdminHandlersManageUsersTokensAndGrantsWithRedactedResponses(t *testing
 	if !strings.HasPrefix(tokenCreate.RawToken, "egc_live_") {
 		t.Fatalf("expected raw managed token only in create response, got %q", tokenCreate.RawToken)
 	}
-	if strings.Contains(string(createToken.Body.Bytes()), "token_hash") {
+	if strings.Contains(createToken.Body.String(), "token_hash") {
 		t.Fatalf("token create response must not expose token hash, body=%q", createToken.Body.String())
 	}
 	if !strings.Contains(createToken.Body.String(), "\"token_prefix\"") {

@@ -98,16 +98,6 @@ func requireRetrievable(t *testing.T, db *sql.DB, want, absent []string) {
 	}
 }
 
-func ftsTableExists(t *testing.T, db *sql.DB) bool {
-	t.Helper()
-	var n int
-	if err := db.QueryRow(
-		`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='observations_fts'`).Scan(&n); err != nil {
-		t.Fatalf("probe fts table: %v", err)
-	}
-	return n > 0
-}
-
 func ftsTopicKeyColumns(t *testing.T, db *sql.DB) int {
 	t.Helper()
 	var n int

@@ -329,6 +329,10 @@ func (s *Store) DeleteSession(id string) error {
 				return fmt.Errorf("delete session: count observations: %w", err)
 			}
 		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("delete session: count observations: %w", err)
+		}
 		_ = rows.Close()
 		if count > 0 {
 			return fmt.Errorf("%w: session %q has %d observation(s), including soft-deleted rows; no automatic cascade performed", ErrSessionHasObservations, id, count)
@@ -337,22 +341,23 @@ func (s *Store) DeleteSession(id string) error {
 		if err := validateSessionPromptOwnersTx(tx, project, id); err != nil {
 			return err
 		}
-		rows, err = tx.Query(`SELECT id FROM user_prompts WHERE session_id=?`, id)
+		promptRows, err := tx.Query(`SELECT id FROM user_prompts WHERE session_id=?`, id)
 		if err != nil {
 			return err
 		}
+		defer func() { _ = promptRows.Close() }()
 		var promptIDs []int64
-		for rows.Next() {
+		for promptRows.Next() {
 			var promptID int64
-			if err := rows.Scan(&promptID); err != nil {
-				return closeRowsWithError(rows, err)
+			if err := promptRows.Scan(&promptID); err != nil {
+				return closeRowsWithError(promptRows, err)
 			}
 			promptIDs = append(promptIDs, promptID)
 		}
-		if err := rows.Err(); err != nil {
-			return closeRowsWithError(rows, err)
+		if err := promptRows.Err(); err != nil {
+			return closeRowsWithError(promptRows, err)
 		}
-		if err := rows.Close(); err != nil {
+		if err := promptRows.Close(); err != nil {
 			return err
 		}
 		for _, promptID := range promptIDs {

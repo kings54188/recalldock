@@ -880,38 +880,6 @@ func hasElementWithClass(body string, tag string, class string) bool {
 	return false
 }
 
-// countElementsWithClass counts elements having the given class anywhere in the body.
-func countElementsWithClass(body string, class string) int {
-	tokenizer := nethtml.NewTokenizer(strings.NewReader(body))
-	count := 0
-	for {
-		tt := tokenizer.Next()
-		if tt == nethtml.ErrorToken {
-			break
-		}
-		if tt == nethtml.StartTagToken || tt == nethtml.SelfClosingTagToken {
-			_, hasAttr := tokenizer.TagName()
-			if !hasAttr {
-				continue
-			}
-			for {
-				key, val, more := tokenizer.TagAttr()
-				if string(key) == "class" {
-					for _, cls := range strings.Fields(string(val)) {
-						if cls == class {
-							count++
-						}
-					}
-				}
-				if !more {
-					break
-				}
-			}
-		}
-	}
-	return count
-}
-
 // newAuthedMux creates a test mux with a simple auth=ok query param gate.
 func newAuthedMux(store DashboardStore, isAdmin bool) *http.ServeMux {
 	mux := http.NewServeMux()

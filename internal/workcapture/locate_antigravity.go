@@ -148,6 +148,9 @@ func queryAntigravitySQLite(ctx context.Context, dbPath, brainDir, canonicalCWD 
 			best = cur
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	if best == nil {
 		return nil, nil
 	}
@@ -240,6 +243,9 @@ func locateActiveAntigravitySessionSince(ctx context.Context, overrideDir string
 		if best == nil || betterAntigravityCandidate(cur, best) {
 			best = cur
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Sprintf("iterate antigravity db: %v", err)
 	}
 	if best == nil {
 		return nil, "no active antigravity conversation found since observer start"

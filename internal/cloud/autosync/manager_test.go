@@ -1501,7 +1501,7 @@ func (p *panicOnceTransport) PushMutations(mutations []MutationEntry) (*PushMuta
 
 func (p *panicOnceTransport) PullMutations(sinceSeq int64, limit int) (*PullMutationsResponse, error) {
 	if atomic.CompareAndSwapInt32(p.panicOnce, 1, 0) {
-		panic(fmt.Sprintf("test panic in cycle"))
+		panic("test panic in cycle")
 	}
 	return p.delegate.PullMutations(sinceSeq, limit)
 }

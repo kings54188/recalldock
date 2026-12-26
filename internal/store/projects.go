@@ -367,7 +367,7 @@ func (s *Store) ValidateProjectMappings(expectedStoreID string, mappings []Proje
 		for _, mapping := range normalized {
 			key, _ := NormalizeProject(mapping.Source)
 			if err := s.validateProjectMergeTx(tx, projectMergeSourceVariants(mapping.Source, key, mapping.Target), mapping.Target); err != nil {
-				return fmt.Errorf("%w: %v", ErrInvalidProjectMapping, err)
+				return fmt.Errorf("%w: %w", ErrInvalidProjectMapping, err)
 			}
 		}
 		return nil

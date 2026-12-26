@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -82,11 +83,6 @@ type connection struct {
 	progress      map[string]func(mcp.JSONRPCNotification)
 }
 
-type quietLogger struct{}
-
-func (quietLogger) Infof(string, ...any)  {}
-func (quietLogger) Errorf(string, ...any) {}
-
 func connect(ctx context.Context, runtime Runtime, cwd string) (*connection, error) {
 	life, cancel := context.WithCancel(context.Background())
 	c := &connection{cancel: cancel, progress: map[string]func(mcp.JSONRPCNotification){}}
@@ -103,7 +99,7 @@ func connect(ctx context.Context, runtime Runtime, cwd string) (*connection, err
 			command, err = backendCommand(command, env)
 			if err != nil {
 				cancel()
-				return nil, fmt.Errorf("%w: resolve stdio command %q: %v", ErrUnavailable, runtime.Command, err)
+				return nil, fmt.Errorf("%w: resolve stdio command %q: %w", ErrUnavailable, runtime.Command, err)
 			}
 		}
 		cmd := exec.Command(command, runtime.Args...)
@@ -123,20 +119,20 @@ func connect(ctx context.Context, runtime Runtime, cwd string) (*connection, err
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
 			cancel()
-			return nil, fmt.Errorf("%w: create backend stdin: %v", ErrUnavailable, err)
+			return nil, fmt.Errorf("%w: create backend stdin: %w", ErrUnavailable, err)
 		}
 		stdout, err := cmd.StdoutPipe()
 		if err != nil {
 			stdin.Close()
 			cancel()
-			return nil, fmt.Errorf("%w: create backend stdout: %v", ErrUnavailable, err)
+			return nil, fmt.Errorf("%w: create backend stdout: %w", ErrUnavailable, err)
 		}
 		// A nil Stderr is the null device, not a buffering pipe into our context.
 		if err := cmd.Start(); err != nil {
 			stdin.Close()
 			stdout.Close()
 			cancel()
-			return nil, fmt.Errorf("%w: start stdio backend: %v", ErrUnavailable, err)
+			return nil, fmt.Errorf("%w: start stdio backend: %w", ErrUnavailable, err)
 		}
 		c.cmd, c.stdout, c.done = cmd, stdout, make(chan struct{})
 		go func() { _ = cmd.Wait(); close(c.done) }()
@@ -160,7 +156,7 @@ func connect(ctx context.Context, runtime Runtime, cwd string) (*connection, err
 			return errors.New("MCP redirects require explicit operator configuration")
 		}}
 		if runtime.Type == "http" {
-			wire, err = transport.NewStreamableHTTP(runtime.URL, transport.WithHTTPBasicClient(httpClient), transport.WithHTTPLogger(quietLogger{}))
+			wire, err = transport.NewStreamableHTTP(runtime.URL, transport.WithHTTPBasicClient(httpClient), transport.WithHTTPLogger(slog.New(slog.DiscardHandler)))
 		} else {
 			wire, err = transport.NewSSE(runtime.URL, transport.WithHTTPClient(httpClient))
 		}
@@ -195,7 +191,7 @@ func connect(ctx context.Context, runtime Runtime, cwd string) (*connection, err
 	_, err := c.client.Initialize(ctx, mcp.InitializeRequest{Params: mcp.InitializeParams{ProtocolVersion: mcp.LATEST_PROTOCOL_VERSION, ClientInfo: mcp.Implementation{Name: "recalldock-gateway", Version: "1"}}})
 	if err != nil {
 		c.Close()
-		return nil, fmt.Errorf("%w: MCP initialize: %v", ErrUnavailable, err)
+		return nil, fmt.Errorf("%w: MCP initialize: %w", ErrUnavailable, err)
 	}
 	return c, nil
 }
@@ -207,7 +203,7 @@ func classifyStartupError(ctx context.Context, err error) error {
 	if ctx.Err() == nil && errors.As(err, &op) && op.Op == "dial" && errors.Is(op.Err, syscall.ECONNREFUSED) {
 		return fmt.Errorf("%w: %w", ErrUnavailable, retry.ErrPreDispatchTransient)
 	}
-	return fmt.Errorf("%w: %v", ErrUnavailable, err)
+	return fmt.Errorf("%w: %w", ErrUnavailable, err)
 }
 
 // Resolve against the environment the child will actually receive. LookPath
@@ -330,7 +326,7 @@ func (c *connection) Tools(ctx context.Context) ([]mcp.Tool, error) {
 	for page := 0; page < 20; page++ {
 		listed, err := c.client.ListToolsByPage(ctx, request)
 		if err != nil {
-			return nil, fmt.Errorf("%w: MCP tools/list: %v", ErrUnavailable, err)
+			return nil, fmt.Errorf("%w: MCP tools/list: %w", ErrUnavailable, err)
 		}
 		for _, tool := range listed.Tools {
 			body, err := json.Marshal(tool)

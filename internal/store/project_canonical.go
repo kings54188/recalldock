@@ -35,7 +35,7 @@ func (s *Store) CanonicalProjectKey(project string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve project name: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var matches []string
 	for rows.Next() {
 		var id string
@@ -125,12 +125,12 @@ func (s *Store) canonicalizeLegacyProjectKeys() error {
 	if err != nil {
 		return fmt.Errorf("project key canonicalization: list identities: %w", err)
 	}
+	defer func() { _ = rows.Close() }()
 	aliases := map[string]string{}
 	ambiguous := map[string]bool{}
 	for rows.Next() {
 		var name, id string
 		if err := rows.Scan(&name, &id); err != nil {
-			_ = rows.Close()
 			return err
 		}
 		name = strings.TrimSpace(name)

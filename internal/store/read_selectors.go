@@ -82,10 +82,10 @@ func NormalizeSearchOptions(opts *SearchOptions) error {
 	}
 	opts.RootPath, err = normalizeSearchRootPath(opts.RootPath)
 	if err != nil {
-		return fmt.Errorf("%w: %s", ErrInvalidSearchOptions, err)
+		return fmt.Errorf("%w: %w", ErrInvalidSearchOptions, err)
 	}
 	if err := normalizeSearchTimeBounds(opts); err != nil {
-		return fmt.Errorf("%w: %s", ErrInvalidSearchOptions, err)
+		return fmt.Errorf("%w: %w", ErrInvalidSearchOptions, err)
 	}
 	return nil
 }

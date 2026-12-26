@@ -9,9 +9,7 @@ import "github.com/charmbracelet/lipgloss"
 // by a near-black background is invisible on a dark theme.
 
 var (
-	colorBase     = lipgloss.AdaptiveColor{Light: "#f8fafc", Dark: "#0b0d10"}
 	colorSurface  = lipgloss.AdaptiveColor{Light: "#ffffff", Dark: "#151a23"}
-	colorSurface2 = lipgloss.AdaptiveColor{Light: "#f1f4f8", Dark: "#1b2130"}
 	colorOverlay  = lipgloss.AdaptiveColor{Light: "#d7dce3", Dark: "#303849"}
 	colorText     = lipgloss.AdaptiveColor{Light: "#111827", Dark: "#e8eaf1"}
 	colorSubtext  = lipgloss.AdaptiveColor{Light: "#5b6578", Dark: "#9aa4b6"}
@@ -23,10 +21,7 @@ var (
 	colorBlue     = lipgloss.AdaptiveColor{Light: "#1d4ed8", Dark: "#93c5fd"}
 	colorMauve    = lipgloss.AdaptiveColor{Light: "#6d28d9", Dark: "#c4b5fd"}
 	colorYellow   = lipgloss.AdaptiveColor{Light: "#a16207", Dark: "#fde68a"}
-	colorTeal     = lipgloss.AdaptiveColor{Light: "#0f766e", Dark: "#5eead4"}
 	colorOnAccent = lipgloss.AdaptiveColor{Light: "#ffffff", Dark: "#0b0d10"}
-	colorAccentBg = lipgloss.AdaptiveColor{Light: "#e0e7ff", Dark: "#312e81"}
-	colorWarnBg   = lipgloss.AdaptiveColor{Light: "#fffbeb", Dark: "#2a2108"}
 	colorErrBg    = lipgloss.AdaptiveColor{Light: "#fef2f2", Dark: "#2b0f12"}
 	colorOkBg     = lipgloss.AdaptiveColor{Light: "#ecfdf5", Dark: "#052e2b"}
 )
@@ -205,10 +200,6 @@ var (
 				Foreground(colorText).
 				Padding(0, 1).
 				MarginBottom(1)
-
-	searchHighlightStyle = lipgloss.NewStyle().
-				Foreground(colorTeal).
-				Bold(true)
 
 	noResultsStyle = lipgloss.NewStyle().
 			Foreground(colorSubtext).

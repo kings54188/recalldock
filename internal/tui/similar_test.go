@@ -109,7 +109,7 @@ func TestSimilarScreenThresholdKeysAndEmptyScope(t *testing.T) {
 	if !strings.Contains(view, "先选择一个具体项目") {
 		t.Fatalf("empty scope hint missing:\n%s", view)
 	}
-	updatedModel, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
 	if cmd == nil {
 		t.Fatal("r should rescan")
 	}

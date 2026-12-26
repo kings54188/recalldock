@@ -1174,8 +1174,8 @@ func (s *Server) handleSimilarApply(w http.ResponseWriter, r *http.Request) {
 				errors.New("目标或来源记忆在生成草稿后发生变化：请回到相似列表重新生成草稿，避免遗漏修改。"))
 			return
 		}
-		consolidation, partial := applyErr.(*store.ConsolidationError)
-		if !partial {
+		var consolidation *store.ConsolidationError
+		if !errors.As(applyErr, &consolidation) {
 			s.renderError(w, r, "similar", "精炼草稿", http.StatusConflict,
 				errors.New("保存被拒绝："+applyErr.Error()+"。正文与来源都没有改变。"))
 			return

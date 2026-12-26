@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"runtime"
 
 	"golang.org/x/sys/unix"
 )
@@ -68,9 +67,6 @@ func releaseVerifiedLock(f *os.File) {
 }
 
 func syncDir(dir string) error {
-	if runtime.GOOS == "windows" {
-		return nil
-	}
 	df, err := os.Open(dir)
 	if err != nil {
 		return err

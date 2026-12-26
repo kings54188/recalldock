@@ -28,18 +28,6 @@ func (r *errorRunner) Compare(_ context.Context, _ string) (SemanticVerdict, err
 	return SemanticVerdict{}, r.err
 }
 
-// routingRunner routes calls to different runners based on the call index.
-type routingRunner struct {
-	runners []SemanticRunner
-	callIdx int
-}
-
-func (r *routingRunner) Compare(ctx context.Context, prompt string) (SemanticVerdict, error) {
-	idx := r.callIdx % len(r.runners)
-	r.callIdx++
-	return r.runners[idx].Compare(ctx, prompt)
-}
-
 // blockingRunner blocks until its context is cancelled (simulates timeout).
 type blockingRunner struct{}
 

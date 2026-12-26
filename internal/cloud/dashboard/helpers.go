@@ -94,41 +94,6 @@ func (p Pagination) PageNumbers() []int {
 	return pages
 }
 
-// parsePagination extracts page/pageSize from the request query params.
-func parsePagination(r *http.Request, totalItems int) Pagination {
-	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-	pageSize, _ := strconv.Atoi(r.URL.Query().Get("pageSize"))
-
-	if pageSize < minPageSize {
-		pageSize = defaultPageSize
-	}
-	if pageSize > maxPageSize {
-		pageSize = maxPageSize
-	}
-
-	totalPages := totalItems / pageSize
-	if totalItems%pageSize > 0 {
-		totalPages++
-	}
-	if totalPages < 1 {
-		totalPages = 1
-	}
-
-	if page < 1 {
-		page = 1
-	}
-	if page > totalPages {
-		page = totalPages
-	}
-
-	return Pagination{
-		Page:       page,
-		PageSize:   pageSize,
-		TotalItems: totalItems,
-		TotalPages: totalPages,
-	}
-}
-
 // parsePaginationRaw extracts page/pageSize without clamping page to a totalPages
 // computed from a potentially-unknown total. Use this when the real total is not yet
 // known (e.g. before the first store call). Call reclampPagination after the store

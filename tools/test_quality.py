@@ -129,6 +129,62 @@ class ReportAndToolTests(unittest.TestCase):
             with mock.patch.object(q, 'run', return_value=subprocess.CompletedProcess([], 0)), mock.patch.object(q.subprocess, 'run', side_effect=crash):
                 self.assertEqual(q.staticcheck(args, out, {}), 1)
 
+    def test_golangci_ratchet_rejects_new_and_tightens_monotonically(self):
+        with tempfile.TemporaryDirectory(prefix='quality-test-') as temp:
+            out = Path(temp)
+            f1 = {'file': 'internal/store/a.go', 'linter': 'errcheck', 'message': 'Error return value is not checked'}
+            f2 = {'file': 'internal/store/b.go', 'linter': 'errcheck', 'message': 'Error return value is not checked'}
+            f_new = {'file': 'internal/store/c.go', 'linter': 'errorlint', 'message': 'use %w'}
+            baseline = out / 'baseline.json'
+            q.write_json(baseline, {'format': 1, 'tool': q.GOLANGCI_LINT, 'findings': [f1, f2]})
+
+            def fake_run_with(issues, rc=1):
+                def _run(command, **kwargs):
+                    report = Path([a for a in command if a.startswith('--output.json.path=')][0].split('=', 1)[1])
+                    payload = {'Issues': [
+                        {'FromLinter': it['linter'], 'Text': it['message'], 'Pos': {'Filename': it['file'], 'Line': 10}}
+                        for it in issues
+                    ]}
+                    report.write_text(json.dumps(payload), encoding='utf-8')
+                    return subprocess.CompletedProcess(command, rc)
+                return _run
+
+            # 1. Fixed one finding -> passes check
+            run1 = out / 'run1'
+            run1.mkdir()
+            args = argparse.Namespace(record=None, tighten=None, baseline=baseline)
+            with mock.patch.object(q, 'run', return_value=subprocess.CompletedProcess([], 0)), \
+                 mock.patch.object(q.subprocess, 'run', side_effect=fake_run_with([f1], 1)):
+                self.assertEqual(q.golangci(args, run1, {}), 0)
+
+            # 2. Tighten produces strictly smaller baseline
+            run2 = out / 'run2'
+            run2.mkdir()
+            tightened = out / 'tightened.json'
+            args_tighten = argparse.Namespace(record=None, tighten=tightened, baseline=baseline)
+            with mock.patch.object(q, 'run', return_value=subprocess.CompletedProcess([], 0)), \
+                 mock.patch.object(q.subprocess, 'run', side_effect=fake_run_with([f1], 1)):
+                self.assertEqual(q.golangci(args_tighten, run2, {}), 0)
+            self.assertEqual(json.loads(tightened.read_text())['findings'], [f1])
+
+            # 3. Any new finding fails both normal check and --tighten (never loosens)
+            run3 = out / 'run3'
+            run3.mkdir()
+            refused = out / 'refused.json'
+            args_refuse = argparse.Namespace(record=None, tighten=refused, baseline=baseline)
+            with mock.patch.object(q, 'run', return_value=subprocess.CompletedProcess([], 0)), \
+                 mock.patch.object(q.subprocess, 'run', side_effect=fake_run_with([f1, f_new], 1)):
+                self.assertEqual(q.golangci(args_refuse, run3, {}), 1)
+            self.assertFalse(refused.exists())
+
+            # 4. Typecheck / compile failure fails closed
+            run4 = out / 'run4'
+            run4.mkdir()
+            tc = {'file': 'internal/store/a.go', 'linter': 'typecheck', 'message': 'syntax error'}
+            with mock.patch.object(q, 'run', return_value=subprocess.CompletedProcess([], 0)), \
+                 mock.patch.object(q.subprocess, 'run', side_effect=fake_run_with([tc], 1)):
+                self.assertEqual(q.golangci(args, run4, {}), 1)
+
 
 if __name__ == '__main__':
     unittest.main()

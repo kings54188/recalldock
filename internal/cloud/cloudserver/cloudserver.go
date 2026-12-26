@@ -301,16 +301,6 @@ func (s *CloudServer) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (s *CloudServer) withAuthHandler(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		authenticated, ok := s.authenticateRequest(w, r)
-		if !ok {
-			return
-		}
-		next.ServeHTTP(w, authenticated)
-	})
-}
-
 func (s *CloudServer) authenticateRequest(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
 	if s.principalAuth != nil {
 		token, err := bearerTokenFromRequest(r)

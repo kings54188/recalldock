@@ -57,64 +57,7 @@ func placeholders(n int) string {
 	return string(out)
 }
 
-// recallOrderWeight combines FTS rank with bounded warm-state signals.
-// A recall_count above threshold (stale, unreviewed repetition) demotes an
-// observation behind fresher equally-relevant ones, but pinned observations
-// and protected classes never receive the demotion. Recency within the
-// cooldown window adds a small bounded boost so freshly-used memories stay
-// reachable. All values are ordering-only: nothing here changes fact
-// validity, review state or expiry.
-func recallOrderWeight(rank float64, pinned bool, protectedClass bool, recallCount int, lastRecall *string, now time.Time) float64 {
-	w := -rank // FTS rank is negative-better; weight is positive-better
-	if pinned || protectedClass {
-		// Protected memories keep full relevance; no cooldown demotion.
-		if lastRecall != nil {
-			w += recencyBoost(lastRecall, now)
-		}
-		return w
-	}
-	if recallCount > recallCooldownThreshold {
-		w -= cooldownPenalty(recallCount)
-	}
-	if lastRecall != nil {
-		w += recencyBoost(lastRecall, now)
-	}
-	return w
-}
-
-const (
-	recallCooldownThreshold  = 8   // recalls beyond this start cooling down
-	recallCooldownMaxPenalty = 4.0 // bounded: cooling never buries a result
-	recallCooldownStep       = 0.25
-	recencyBoostMax          = 0.5
-	recencyWindow            = 24 * time.Hour
-)
-
-func cooldownPenalty(recallCount int) float64 {
-	p := float64(recallCount-recallCooldownThreshold) * recallCooldownStep
-	if p > recallCooldownMaxPenalty {
-		p = recallCooldownMaxPenalty
-	}
-	return p
-}
-
-func recencyBoost(lastRecall *string, now time.Time) float64 {
-	if lastRecall == nil {
-		return 0
-	}
-	t, err := time.Parse("2006-01-02 15:04:05", *lastRecall)
-	if err != nil {
-		return 0
-	}
-	age := now.Sub(t)
-	if age <= 0 {
-		return recencyBoostMax
-	}
-	if age >= recencyWindow {
-		return 0
-	}
-	return recencyBoostMax * (1 - float64(age)/float64(recencyWindow))
-}
+const recallCooldownThreshold = 8 // recalls beyond this start cooling down
 
 // isProtectedMemoryClass marks classes that must not sink under cooldown:
 // user preferences/facts and operational (safety/protocol) memories.

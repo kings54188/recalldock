@@ -559,7 +559,7 @@ func (s *Store) ObservationsNeedingReview(project string, limit int, status stri
 func (s *Store) MarkReviewed(id int64) error {
 	return s.withTx(func(tx *sql.Tx) error {
 		obs, err := s.getObservationTx(tx, id)
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return ErrObservationNotFound
 		}
 		if err != nil {
@@ -814,7 +814,7 @@ func (s *Store) DeleteObservation(id int64, hardDelete bool) error {
 		} else {
 			obs, err = s.getObservationTx(tx, id)
 		}
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return ErrObservationNotFound
 		}
 		if err != nil {

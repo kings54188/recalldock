@@ -503,11 +503,3 @@ func clampIndex(value, count int) int {
 	}
 	return value
 }
-
-func clipText(value string, limit int) string {
-	runes := []rune(strings.TrimSpace(sanitizeText(value)))
-	if len(runes) <= limit {
-		return string(runes)
-	}
-	return string(runes[:limit]) + "…"
-}

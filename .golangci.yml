@@ -1,0 +1,55 @@
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - errcheck
+    - errorlint
+    - govet
+    - ineffassign
+    - misspell
+    - rowserrcheck
+    - sqlclosecheck
+    - staticcheck
+    - unconvert
+    - unused
+  settings:
+    errcheck:
+      check-type-assertions: false
+      check-blank: false
+    staticcheck:
+      checks:
+        - "all"
+        - "-QF*"
+        - "-ST1000"
+        - "-ST1003"
+        - "-ST1016"
+        - "-ST1020"
+        - "-ST1021"
+        - "-ST1022"
+    rowserrcheck:
+      packages:
+        - database/sql
+    sqlclosecheck:
+      packages:
+        - database/sql
+  exclusions:
+    generated: strict
+    paths:
+      - ".*_templ\\.go$"
+    rules:
+      - path: "_test\\.go$"
+        linters:
+          - errcheck
+          - bodyclose
+          - rowserrcheck
+          - sqlclosecheck
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

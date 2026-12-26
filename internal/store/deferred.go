@@ -213,7 +213,7 @@ func (s *Store) GetDeferred(syncID string) (DeferredRow, error) {
 		WHERE sync_id = ?
 	`, syncID)
 	result, err := scanDeferredRow(row)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return DeferredRow{}, fmt.Errorf("GetDeferred: deferred row %q not found", syncID)
 	}
 	if err != nil {

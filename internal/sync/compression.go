@@ -1,22 +1,51 @@
 package sync
 
 import (
+	"bytes"
 	"compress/gzip"
 	"fmt"
 	"io"
 	"os"
+	gosync "sync"
 )
 
-const maxSyncJSONBytes = 8 << 20
+const (
+	maxSyncJSONBytes     = 8 << 20
+	maxPooledJSONBufSize = 1 << 20
+)
 
 var (
 	osCreateFile      = os.Create
 	gzipWriterFactory = func(f *os.File) gzipWriter { return gzip.NewWriter(f) }
+
+	gzipReaderPool = gosync.Pool{}
+	jsonBufPool    = gosync.Pool{
+		New: func() any {
+			return bytes.NewBuffer(make([]byte, 0, 32<<10))
+		},
+	}
 )
 
 type gzipWriter interface {
 	Write(p []byte) (n int, err error)
 	Close() error
+}
+
+func acquireGzipReader(r io.Reader) (*gzip.Reader, error) {
+	if pooled := gzipReaderPool.Get(); pooled != nil {
+		gz := pooled.(*gzip.Reader)
+		if err := gz.Reset(r); err != nil {
+			gzipReaderPool.Put(gz)
+			return nil, err
+		}
+		return gz, nil
+	}
+	return gzip.NewReader(r)
+}
+
+func releaseGzipReader(gz *gzip.Reader) {
+	_ = gz.Close()
+	gzipReaderPool.Put(gz)
 }
 
 func checkJSONSize(data []byte) error {
@@ -27,14 +56,31 @@ func checkJSONSize(data []byte) error {
 }
 
 func readLimitedJSON(r io.Reader) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(r, maxSyncJSONBytes+1))
+	buf := jsonBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	_, err := io.Copy(buf, io.LimitReader(r, maxSyncJSONBytes+1))
 	if err != nil {
+		if buf.Cap() <= maxPooledJSONBufSize {
+			buf.Reset()
+			jsonBufPool.Put(buf)
+		}
 		return nil, err
 	}
-	if err := checkJSONSize(data); err != nil {
+	raw := buf.Bytes()
+	if err := checkJSONSize(raw); err != nil {
+		if buf.Cap() <= maxPooledJSONBufSize {
+			buf.Reset()
+			jsonBufPool.Put(buf)
+		}
 		return nil, err
 	}
-	return data, nil
+	out := make([]byte, len(raw))
+	copy(out, raw)
+	if buf.Cap() <= maxPooledJSONBufSize {
+		buf.Reset()
+		jsonBufPool.Put(buf)
+	}
+	return out, nil
 }
 
 func writeGzip(path string, data []byte) error {
@@ -67,10 +113,10 @@ func readGzip(path string) ([]byte, error) {
 }
 
 func readGzipStream(r io.Reader) ([]byte, error) {
-	gz, err := gzip.NewReader(r)
+	gz, err := acquireGzipReader(r)
 	if err != nil {
 		return nil, err
 	}
-	defer gz.Close()
+	defer releaseGzipReader(gz)
 	return readLimitedJSON(gz)
 }

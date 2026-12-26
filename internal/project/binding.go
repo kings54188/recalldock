@@ -155,7 +155,7 @@ func findRootMarker(dir string) (RootMarker, string, bool, error) {
 	abs = canonicalizePath(abs)
 	info, err := os.Stat(abs)
 	if err != nil {
-		return RootMarker{}, abs, false, fmt.Errorf("%w: root directory unavailable: %v", ErrBinding, err)
+		return RootMarker{}, abs, false, fmt.Errorf("%w: root directory unavailable: %w", ErrBinding, err)
 	}
 	if !info.IsDir() {
 		return RootMarker{}, abs, false, fmt.Errorf("%w: directory required; bind file resources separately", ErrBinding)

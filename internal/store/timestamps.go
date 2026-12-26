@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -88,7 +89,7 @@ func (s *Store) normalizeStoredTimestamps() error {
 		if err == nil {
 			return nil
 		}
-		if err != sql.ErrNoRows {
+		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO observation_tombstones(sync_id,session_id,project,deleted_at)

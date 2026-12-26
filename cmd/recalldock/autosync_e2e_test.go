@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -372,17 +371,3 @@ func (s *autosyncFakeStore) ReplayDeferred() (store.ReplayDeferredResult, error)
 }
 
 func (s *autosyncFakeStore) CountDeferredAndDead() (int, int, error) { return 0, 0, nil }
-
-// httpPushMutations is a helper to push mutations directly to a test server.
-func httpPushMutations(t *testing.T, serverURL, token string, entries []map[string]any) *http.Response {
-	t.Helper()
-	body, _ := json.Marshal(map[string]any{"entries": entries})
-	req, _ := http.NewRequest(http.MethodPost, serverURL+"/sync/mutations/push", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("httpPushMutations: %v", err)
-	}
-	return resp
-}

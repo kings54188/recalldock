@@ -68,7 +68,7 @@ def main():
     env['GOOS'] = 'windows'
     env['GOARCH'] = 'amd64'
     subprocess.run(
-        ['go', 'build', '-trimpath', f'-ldflags=-X main.version={a.version}', '-o', str(pkg / 'runtime/recalldock.exe'), './cmd/recalldock'],
+        ['go', 'build', '-trimpath', f'-ldflags=-s -w -X main.version={a.version}', '-o', str(pkg / 'runtime/recalldock.exe'), './cmd/recalldock'],
         cwd=root, env=env, check=True,
     )
 

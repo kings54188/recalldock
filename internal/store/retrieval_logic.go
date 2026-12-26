@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 type fusedSearchCandidate struct {
@@ -52,8 +53,12 @@ func fuseSearchCandidates(query string, flat, hierarchy []SearchResult, hierarch
 		}
 		byID[result.ID] = &fusedSearchCandidate{result: result, flatRank: index + 1, score: score}
 	}
+	var queryTerms []string
+	if len(hierarchy) > 0 {
+		queryTerms = searchTerms(query)
+	}
 	for index, result := range hierarchy {
-		coverage, matched := lexicalCoverage(query, result)
+		coverage, matched := lexicalCoverageTerms(queryTerms, result)
 		nodeScore := hierarchyScores[result.ID]
 		if maxNodeScore > 0 {
 			nodeScore /= maxNodeScore
@@ -105,7 +110,10 @@ func fuseSearchCandidates(query string, flat, hierarchy []SearchResult, hierarch
 }
 
 func lexicalCoverage(query string, result SearchResult) (float64, int) {
-	terms := searchTerms(query)
+	return lexicalCoverageTerms(searchTerms(query), result)
+}
+
+func lexicalCoverageTerms(terms []string, result SearchResult) (float64, int) {
 	if len(terms) == 0 {
 		return 0, 0
 	}
@@ -113,16 +121,18 @@ func lexicalCoverage(query string, result SearchResult) (float64, int) {
 		result.Abstract + "\n" + result.Overview + "\n" + derefString(result.TopicKey))
 	matched := 0
 	for _, term := range terms {
-		if containsSearchTerm(text, term) {
+		if containsNormalizedSearchTerm(text, term) {
 			matched++
 			continue
 		}
-		runes := []rune(term)
-		if containsCJK(term) && len(runes) >= 3 {
-			for i := 0; i+3 <= len(runes); i++ {
-				if strings.Contains(text, string(runes[i:i+3])) {
-					matched++
-					break
+		if containsCJK(term) {
+			runes := []rune(term)
+			if len(runes) >= 3 {
+				for i := 0; i+3 <= len(runes); i++ {
+					if strings.Contains(text, string(runes[i:i+3])) {
+						matched++
+						break
+					}
 				}
 			}
 		}
@@ -231,8 +241,11 @@ func estimateSearchTokens(values ...string) int {
 	return 12 + int(math.Ceil(float64(ascii)/4.0)) + nonASCII
 }
 
-func reciprocalRank(index int) float64 {
-	return 1.0 / float64(61+index)
+func isSearchTokenSep(r rune) bool {
+	if r < utf8.RuneSelf {
+		return !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9'))
+	}
+	return isCJKRune(r) || (!unicode.IsLetter(r) && !unicode.IsDigit(r))
 }
 
 // containsSearchTerm keeps ASCII matches on token boundaries. Without this,
@@ -240,6 +253,10 @@ func reciprocalRank(index int) float64 {
 // descendants.
 func containsSearchTerm(text, term string) bool {
 	term = normalizeSearchText(strings.TrimSpace(term))
+	return containsNormalizedSearchTerm(text, term)
+}
+
+func containsNormalizedSearchTerm(text, term string) bool {
 	if term == "" {
 		return false
 	}
@@ -248,20 +265,49 @@ func containsSearchTerm(text, term string) bool {
 	}
 	hasASCII := false
 	for _, r := range term {
-		if r <= unicode.MaxASCII {
+		if r < utf8.RuneSelf {
 			hasASCII = true
-			break
+		}
+		if isSearchTokenSep(r) {
+			// A term containing a separator can never match a single FieldsFunc token.
+			if !hasASCII {
+				// Keep scanning to see if term contains any ASCII rune; non-ASCII
+				// terms use plain substring matching.
+				continue
+			}
+			return false
 		}
 	}
 	if !hasASCII {
 		return strings.Contains(text, term)
 	}
-	for _, token := range strings.FieldsFunc(text, func(r rune) bool {
-		return isCJKRune(r) || (!unicode.IsLetter(r) && !unicode.IsDigit(r))
-	}) {
-		if token == term {
-			return true
+	for _, r := range term {
+		if isSearchTokenSep(r) {
+			return false
 		}
+	}
+	for pos := 0; pos+len(term) <= len(text); {
+		rel := strings.Index(text[pos:], term)
+		if rel < 0 {
+			return false
+		}
+		start := pos + rel
+		end := start + len(term)
+		leftOK := start == 0
+		if !leftOK {
+			prev, _ := utf8.DecodeLastRuneInString(text[:start])
+			leftOK = isSearchTokenSep(prev)
+		}
+		if leftOK {
+			if end == len(text) {
+				return true
+			}
+			next, _ := utf8.DecodeRuneInString(text[end:])
+			if isSearchTokenSep(next) {
+				return true
+			}
+		}
+		pos = end
 	}
 	return false
 }
@@ -271,19 +317,16 @@ func searchTerms(query string) []string {
 	return terms
 }
 
-func hierarchyTextScore(terms []string, path, abstract, overview string) float64 {
-	path = normalizeSearchText(path)
-	abstract = normalizeSearchText(abstract)
-	overview = normalizeSearchText(overview)
+func hierarchyNormalizedTextScore(terms []string, path, abstract, overview string) float64 {
 	score := 0.0
 	for _, term := range terms {
-		if containsSearchTerm(path, term) {
+		if containsNormalizedSearchTerm(path, term) {
 			score += 3
 		}
-		if containsSearchTerm(abstract, term) {
+		if containsNormalizedSearchTerm(abstract, term) {
 			score += 2
 		}
-		if containsSearchTerm(overview, term) {
+		if containsNormalizedSearchTerm(overview, term) {
 			score++
 		}
 	}

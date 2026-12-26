@@ -11,7 +11,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -143,8 +142,7 @@ var (
 
 	exitFunc = os.Exit
 
-	stdinScanner = func() *bufio.Scanner { return bufio.NewScanner(os.Stdin) }
-	userHomeDir  = os.UserHomeDir
+	userHomeDir = os.UserHomeDir
 
 	// newObsidianExporter is injectable for testing.
 	newObsidianExporter = obsidian.NewExporter
@@ -847,17 +845,6 @@ func cmdServe(cfg store.Config) {
 	if err := startHTTP(srv); err != nil {
 		fatal(err)
 	}
-}
-
-func resolveServeSyncStatusProject() string {
-	projectName := strings.TrimSpace(os.Getenv("RECALLDOCK_PROJECT"))
-	if projectName == "" {
-		if cwd, err := os.Getwd(); err == nil {
-			projectName = detectProject(cwd)
-		}
-	}
-	projectName, _ = store.NormalizeProject(projectName)
-	return strings.TrimSpace(projectName)
 }
 
 // tryStartAutosync starts the autosync Manager if RECALLDOCK_CLOUD_AUTOSYNC=1 and
@@ -4168,74 +4155,6 @@ func resolveHomeFallback() string {
 	}
 
 	return ""
-}
-
-// migrateOrphanedDB checks for recalldock databases that ended up in wrong
-// locations (e.g. drive root on Windows when UserHomeDir failed silently)
-// and moves them to the correct location if the correct location has no DB.
-func migrateOrphanedDB(correctDir string) {
-	correctDB := filepath.Join(correctDir, "recalldock.db")
-
-	// If the correct DB already exists, nothing to migrate.
-	if _, err := os.Stat(correctDB); err == nil {
-		return
-	}
-
-	// Known wrong locations: relative ".recalldock" resolved from common roots.
-	// On Windows this typically ends up at C:\.recalldock or D:\.recalldock.
-	candidates := []string{
-		filepath.Join(string(filepath.Separator), ".recalldock", "recalldock.db"),
-	}
-
-	// On Windows, check all drive letter roots.
-	if filepath.Separator == '\\' {
-		for _, drive := range "CDEFGHIJ" {
-			candidates = append(candidates,
-				filepath.Join(string(drive)+":\\", ".recalldock", "recalldock.db"),
-			)
-		}
-	}
-
-	for _, candidate := range candidates {
-		if candidate == correctDB {
-			continue
-		}
-		info, err := os.Stat(candidate)
-		if err != nil || info.IsDir() {
-			continue
-		}
-
-		// Found an orphaned DB — migrate it.
-		log.Printf("[recalldock] found orphaned database at %s, migrating to %s", candidate, correctDB)
-
-		if err := os.MkdirAll(correctDir, 0755); err != nil {
-			log.Printf("[recalldock] migration failed (create dir): %v", err)
-			return
-		}
-
-		// Move DB and WAL/SHM files if they exist.
-		for _, suffix := range []string{"", "-wal", "-shm"} {
-			src := candidate + suffix
-			dst := correctDB + suffix
-			if _, statErr := os.Stat(src); statErr != nil {
-				continue
-			}
-			if renameErr := os.Rename(src, dst); renameErr != nil {
-				log.Printf("[recalldock] migration failed (move %s): %v", filepath.Base(src), renameErr)
-				return
-			}
-		}
-
-		// Clean up empty orphaned directory.
-		orphanDir := filepath.Dir(candidate)
-		entries, _ := os.ReadDir(orphanDir)
-		if len(entries) == 0 {
-			os.Remove(orphanDir)
-		}
-
-		log.Printf("[recalldock] migration complete — memories recovered")
-		return
-	}
 }
 
 func truncate(s string, max int) string {

@@ -8,7 +8,7 @@ CORE_GO_PACKAGES := ./cmd/recalldock ./internal/opsstore ./internal/gateway ./in
 QUALITY_GO_VERSION := $(shell sed -n 's/^go /go/p' go.mod)
 QUALITY_CMD := GOTOOLCHAIN=$(QUALITY_GO_VERSION) python3 -I -B tools/quality.py
 
-.PHONY: templ gate-fast gate-full export-dry quality-bench quality-coverage quality-static quality-vuln
+.PHONY: templ gate-fast gate-full export-dry quality-bench quality-coverage quality-static quality-lint quality-vuln
 
 # Each command prints its retained /tmp report path. These gates stay separate
 # so gate-fast remains offline after the normal Go dependency cache is warm.
@@ -20,6 +20,9 @@ quality-coverage:
 
 quality-static:
 	$(QUALITY_CMD) staticcheck
+
+quality-lint:
+	$(QUALITY_CMD) golangci
 
 quality-vuln:
 	$(QUALITY_CMD) vuln

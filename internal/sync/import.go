@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -90,14 +91,8 @@ func (sy *Syncer) importEntriesDependencySafe(entries []ChunkEntry, knownChunks 
 	if len(pendingEntries) == 0 {
 		return result, nil
 	}
-	availableSessionIDs := map[string]struct{}{}
-	if mode == importModeLocal {
-		var err error
-		availableSessionIDs, err = sy.sessionIDsAvailableInChunks(entries, knownChunks)
-		if err != nil {
-			return nil, err
-		}
-	}
+	var availableSessionIDs map[string]struct{}
+	availableSessionIDsLoaded := false
 
 	lastErrors := map[string]error{}
 	for pass := 1; len(pendingEntries) > 0; pass++ {
@@ -129,15 +124,25 @@ func (sy *Syncer) importEntriesDependencySafe(entries []ChunkEntry, knownChunks 
 				}
 			}
 
-			if err := sy.importMutationChunk(entry.ID, chunk); err != nil {
+			appliedMutations, err := sy.importMutationChunkWithMutations(entry.ID, chunk)
+			if err != nil {
 				if mode == importModeLocal {
+					if !availableSessionIDsLoaded {
+						var loadErr error
+						availableSessionIDs, loadErr = sy.sessionIDsAvailableInChunks(entries, knownChunks)
+						if loadErr != nil {
+							return nil, loadErr
+						}
+						availableSessionIDsLoaded = true
+					}
 					recoveredChunk, recovered, recoveryErr := sy.recoverLocalMissingSessionDependencies(chunk, availableSessionIDs)
 					if recoveryErr != nil {
 						return nil, recoveryErr
 					}
 					if recovered {
-						if retryErr := sy.importMutationChunk(entry.ID, recoveredChunk); retryErr == nil {
+						if retryMutations, retryErr := sy.importMutationChunkWithMutations(entry.ID, recoveredChunk); retryErr == nil {
 							chunk = recoveredChunk
+							appliedMutations = retryMutations
 							goto imported
 						} else {
 							err = retryErr
@@ -150,7 +155,7 @@ func (sy *Syncer) importEntriesDependencySafe(entries []ChunkEntry, knownChunks 
 			}
 
 		imported:
-			importResult := estimateMutationImportResult(chunk)
+			importResult := estimateMutationImportResultFromMutations(appliedMutations)
 			knownChunks[entry.ID] = true
 			delete(lastErrors, entry.ID)
 
@@ -286,13 +291,16 @@ func (sy *Syncer) filterImportProject(chunk ChunkData) (ChunkData, error) {
 	return filtered, nil
 }
 
-func (sy *Syncer) importMutationChunk(chunkID string, chunk ChunkData) error {
+func (sy *Syncer) importMutationChunkWithMutations(chunkID string, chunk ChunkData) ([]store.SyncMutation, error) {
 	mutations := buildImportMutations(chunk)
-	mutations = orderMutationsForApply(mutations)
+	ordered := orderMutationsForApply(mutations)
+	var err error
 	if sy.importProject != "" {
-		return sy.store.ApplyPulledChunkForProject(sy.chunkTrackingTargetKey(""), chunkID, mutations, sy.importProject)
+		err = sy.store.ApplyPulledChunkForProject(sy.chunkTrackingTargetKey(""), chunkID, ordered, sy.importProject)
+	} else {
+		err = storeApplyPulledChunk(sy.store, sy.chunkTrackingTargetKey(""), chunkID, ordered)
 	}
-	return storeApplyPulledChunk(sy.store, sy.chunkTrackingTargetKey(""), chunkID, mutations)
+	return mutations, err
 }
 
 func importDependencyError(chunk ChunkData, err error) error {
@@ -508,50 +516,118 @@ func orderMutationsForApply(mutations []store.SyncMutation) []store.SyncMutation
 	if len(mutations) <= 1 {
 		return mutations
 	}
-	sessionUpserts := make([]store.SyncMutation, 0, len(mutations))
-	observationUpserts := make([]store.SyncMutation, 0, len(mutations))
-	graphUpserts := make([]store.SyncMutation, 0, len(mutations))
-	otherUpserts := make([]store.SyncMutation, 0, len(mutations))
-	otherDeletes := make([]store.SyncMutation, 0, len(mutations))
-	sessionDeletes := make([]store.SyncMutation, 0, len(mutations))
-
-	for _, mutation := range mutations {
+	// Classify into 6 priority buckets in two O(N) passes with one allocation.
+	var counts [6]int
+	bucketOf := func(m store.SyncMutation) int {
 		switch {
-		case mutation.Entity == store.SyncEntitySession && mutation.Op == store.SyncOpUpsert:
-			sessionUpserts = append(sessionUpserts, mutation)
-		case mutation.Entity == store.SyncEntitySession && mutation.Op == store.SyncOpDelete:
-			sessionDeletes = append(sessionDeletes, mutation)
-		case mutation.Op == store.SyncOpDelete:
-			otherDeletes = append(otherDeletes, mutation)
-		case mutation.Entity == store.SyncEntityObservation || mutation.Entity == store.SyncEntityPrompt:
-			observationUpserts = append(observationUpserts, mutation)
-		case mutation.Entity == store.SyncEntityRelation || mutation.Entity == store.SyncEntityDependency || mutation.Entity == store.SyncEntityResourceDependency:
-			graphUpserts = append(graphUpserts, mutation)
+		case m.Entity == store.SyncEntitySession && m.Op == store.SyncOpUpsert:
+			return 0
+		case m.Entity == store.SyncEntitySession && m.Op == store.SyncOpDelete:
+			return 5
+		case m.Op == store.SyncOpDelete:
+			return 4
+		case m.Entity == store.SyncEntityObservation || m.Entity == store.SyncEntityPrompt:
+			return 1
+		case m.Entity == store.SyncEntityRelation || m.Entity == store.SyncEntityDependency || m.Entity == store.SyncEntityResourceDependency:
+			return 2
 		default:
-			otherUpserts = append(otherUpserts, mutation)
+			return 3
 		}
 	}
-
-	ordered := make([]store.SyncMutation, 0, len(mutations))
-	ordered = append(ordered, sessionUpserts...)
-	ordered = append(ordered, observationUpserts...)
-	ordered = append(ordered, graphUpserts...)
-	ordered = append(ordered, otherUpserts...)
-	ordered = append(ordered, otherDeletes...)
-	ordered = append(ordered, sessionDeletes...)
+	for _, mutation := range mutations {
+		counts[bucketOf(mutation)]++
+	}
+	var offsets [6]int
+	pos := 0
+	for i := range counts {
+		offsets[i] = pos
+		pos += counts[i]
+	}
+	ordered := make([]store.SyncMutation, len(mutations))
+	for _, mutation := range mutations {
+		b := bucketOf(mutation)
+		ordered[offsets[b]] = mutation
+		offsets[b]++
+	}
 	return ordered
+}
+
+type synthesizedSessionPayload struct {
+	ID        string  `json:"id"`
+	Project   string  `json:"project"`
+	Directory string  `json:"directory"`
+	StartedAt string  `json:"started_at"`
+	EndedAt   *string `json:"ended_at"`
+	Summary   *string `json:"summary"`
+}
+
+type synthesizedObservationPayload struct {
+	SyncID          string  `json:"sync_id"`
+	SessionID       string  `json:"session_id"`
+	Type            string  `json:"type"`
+	MemoryClass     string  `json:"memory_class"`
+	MemoryPath      string  `json:"memory_path"`
+	Abstract        string  `json:"abstract"`
+	Overview        string  `json:"overview"`
+	SummaryState    string  `json:"summary_state"`
+	SummaryRevision int     `json:"summary_revision"`
+	StaleAt         *string `json:"stale_at"`
+	StaleReason     *string `json:"stale_reason"`
+	Title           string  `json:"title"`
+	Content         string  `json:"content"`
+	ToolName        *string `json:"tool_name"`
+	Project         *string `json:"project"`
+	Scope           string  `json:"scope"`
+	TopicKey        *string `json:"topic_key"`
+	RevisionCount   int     `json:"revision_count"`
+	DuplicateCount  int     `json:"duplicate_count"`
+	LastSeenAt      *string `json:"last_seen_at"`
+	CreatedAt       string  `json:"created_at"`
+	UpdatedAt       string  `json:"updated_at"`
+	Deleted         bool    `json:"deleted"`
+	DeletedAt       *string `json:"deleted_at"`
+	HardDelete      bool    `json:"hard_delete"`
+}
+
+type synthesizedPromptPayload struct {
+	SyncID    string `json:"sync_id"`
+	SessionID string `json:"session_id"`
+	Content   string `json:"content"`
+	Project   string `json:"project"`
+	CreatedAt string `json:"created_at"`
+}
+
+func marshalCompactJSON(buf *bytes.Buffer, enc *json.Encoder, value any) (string, error) {
+	buf.Reset()
+	if err := enc.Encode(value); err != nil {
+		return "", err
+	}
+	raw := buf.Bytes()
+	if len(raw) > 0 && raw[len(raw)-1] == '\n' {
+		raw = raw[:len(raw)-1]
+	}
+	return string(raw), nil
 }
 
 func synthesizeMutationsFromChunk(chunk ChunkData) []store.SyncMutation {
 	mutations := make([]store.SyncMutation, 0, len(chunk.Sessions)+len(chunk.Observations)+len(chunk.Prompts))
+	buf := jsonBufPool.Get().(*bytes.Buffer)
+	enc := json.NewEncoder(buf)
+	defer func() {
+		if buf.Cap() <= maxPooledJSONBufSize {
+			buf.Reset()
+			jsonBufPool.Put(buf)
+		}
+	}()
+
 	for _, session := range chunk.Sessions {
-		payload, err := json.Marshal(map[string]any{
-			"id":         session.ID,
-			"project":    session.Project,
-			"directory":  session.Directory,
-			"started_at": session.StartedAt,
-			"ended_at":   session.EndedAt,
-			"summary":    session.Summary,
+		payload, err := marshalCompactJSON(buf, enc, synthesizedSessionPayload{
+			ID:        session.ID,
+			Project:   session.Project,
+			Directory: session.Directory,
+			StartedAt: session.StartedAt,
+			EndedAt:   session.EndedAt,
+			Summary:   session.Summary,
 		})
 		if err != nil {
 			continue
@@ -560,7 +636,7 @@ func synthesizeMutationsFromChunk(chunk ChunkData) []store.SyncMutation {
 			Entity:    store.SyncEntitySession,
 			EntityKey: strings.TrimSpace(session.ID),
 			Op:        store.SyncOpUpsert,
-			Payload:   string(payload),
+			Payload:   payload,
 		})
 	}
 	for _, obs := range chunk.Observations {
@@ -572,32 +648,32 @@ func synthesizeMutationsFromChunk(chunk ChunkData) []store.SyncMutation {
 		if memoryClass == "" {
 			memoryClass = store.MemoryClassForType(obs.Type)
 		}
-		payload, err := json.Marshal(map[string]any{
-			"sync_id":          obs.SyncID,
-			"session_id":       obs.SessionID,
-			"type":             obs.Type,
-			"memory_class":     memoryClass,
-			"memory_path":      obs.MemoryPath,
-			"abstract":         obs.Abstract,
-			"overview":         obs.Overview,
-			"summary_state":    obs.SummaryState,
-			"summary_revision": obs.SummaryRevision,
-			"stale_at":         obs.StaleAt,
-			"stale_reason":     obs.StaleReason,
-			"title":            obs.Title,
-			"content":          obs.Content,
-			"tool_name":        obs.ToolName,
-			"project":          obs.Project,
-			"scope":            obs.Scope,
-			"topic_key":        obs.TopicKey,
-			"revision_count":   obs.RevisionCount,
-			"duplicate_count":  obs.DuplicateCount,
-			"last_seen_at":     obs.LastSeenAt,
-			"created_at":       obs.CreatedAt,
-			"updated_at":       obs.UpdatedAt,
-			"deleted":          obs.DeletedAt != nil,
-			"deleted_at":       obs.DeletedAt,
-			"hard_delete":      false,
+		payload, err := marshalCompactJSON(buf, enc, synthesizedObservationPayload{
+			SyncID:          obs.SyncID,
+			SessionID:       obs.SessionID,
+			Type:            obs.Type,
+			MemoryClass:     memoryClass,
+			MemoryPath:      obs.MemoryPath,
+			Abstract:        obs.Abstract,
+			Overview:        obs.Overview,
+			SummaryState:    obs.SummaryState,
+			SummaryRevision: obs.SummaryRevision,
+			StaleAt:         obs.StaleAt,
+			StaleReason:     obs.StaleReason,
+			Title:           obs.Title,
+			Content:         obs.Content,
+			ToolName:        obs.ToolName,
+			Project:         obs.Project,
+			Scope:           obs.Scope,
+			TopicKey:        obs.TopicKey,
+			RevisionCount:   obs.RevisionCount,
+			DuplicateCount:  obs.DuplicateCount,
+			LastSeenAt:      obs.LastSeenAt,
+			CreatedAt:       obs.CreatedAt,
+			UpdatedAt:       obs.UpdatedAt,
+			Deleted:         obs.DeletedAt != nil,
+			DeletedAt:       obs.DeletedAt,
+			HardDelete:      false,
 		})
 		if err != nil {
 			continue
@@ -606,16 +682,16 @@ func synthesizeMutationsFromChunk(chunk ChunkData) []store.SyncMutation {
 			Entity:    store.SyncEntityObservation,
 			EntityKey: strings.TrimSpace(obs.SyncID),
 			Op:        op,
-			Payload:   string(payload),
+			Payload:   payload,
 		})
 	}
 	for _, prompt := range chunk.Prompts {
-		payload, err := json.Marshal(map[string]any{
-			"sync_id":    prompt.SyncID,
-			"session_id": prompt.SessionID,
-			"content":    prompt.Content,
-			"project":    prompt.Project,
-			"created_at": prompt.CreatedAt,
+		payload, err := marshalCompactJSON(buf, enc, synthesizedPromptPayload{
+			SyncID:    prompt.SyncID,
+			SessionID: prompt.SessionID,
+			Content:   prompt.Content,
+			Project:   prompt.Project,
+			CreatedAt: prompt.CreatedAt,
 		})
 		if err != nil {
 			continue
@@ -624,16 +700,20 @@ func synthesizeMutationsFromChunk(chunk ChunkData) []store.SyncMutation {
 			Entity:    store.SyncEntityPrompt,
 			EntityKey: strings.TrimSpace(prompt.SyncID),
 			Op:        store.SyncOpUpsert,
-			Payload:   string(payload),
+			Payload:   payload,
 		})
 	}
 	return mutations
 }
 
 func estimateMutationImportResult(chunk ChunkData) *store.ImportResult {
-	mutations := effectiveMutationsForImport(chunk)
+	return estimateMutationImportResultFromMutations(buildImportMutations(chunk))
+}
+
+func estimateMutationImportResultFromMutations(mutations []store.SyncMutation) *store.ImportResult {
+	effective := effectiveMutationsFromSlice(mutations)
 	res := &store.ImportResult{}
-	for _, mutation := range mutations {
+	for _, mutation := range effective {
 		if mutation.Op == store.SyncOpDelete {
 			continue
 		}
@@ -653,8 +733,7 @@ func estimateMutationImportResult(chunk ChunkData) *store.ImportResult {
 	return res
 }
 
-func effectiveMutationsForImport(chunk ChunkData) []store.SyncMutation {
-	mutations := buildImportMutations(chunk)
+func effectiveMutationsFromSlice(mutations []store.SyncMutation) []store.SyncMutation {
 	if len(mutations) <= 1 {
 		return mutations
 	}

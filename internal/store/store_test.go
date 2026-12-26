@@ -7450,6 +7450,42 @@ func TestReadSQLiteLockSnapshotDoesNotMutateApplicationRows(t *testing.T) {
 	}
 }
 
+func TestReadSQLiteLockSnapshotAllowsConcurrentWALReader(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.CreateSession("wal-before-reader", "engram", s.cfg.DataDir); err != nil {
+		t.Fatalf("seed WAL before reader: %v", err)
+	}
+	reader, err := sql.Open("sqlite", sqliteFileURI(filepath.Join(s.cfg.DataDir, "recalldock.db"), "mode=rw"))
+	if err != nil {
+		t.Fatalf("open concurrent reader: %v", err)
+	}
+	defer reader.Close()
+	reader.SetMaxOpenConns(1)
+	tx, err := reader.Begin()
+	if err != nil {
+		t.Fatalf("begin reader: %v", err)
+	}
+	defer tx.Rollback()
+	var count int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&count); err != nil {
+		t.Fatalf("establish WAL read transaction: %v", err)
+	}
+	if err := s.CreateSession("wal-during-reader", "engram", s.cfg.DataDir); err != nil {
+		t.Fatalf("write while reader is active: %v", err)
+	}
+
+	snapshot, err := s.ReadSQLiteLockSnapshot(context.Background())
+	if err != nil {
+		t.Fatalf("lock snapshot with concurrent WAL reader: %v", err)
+	}
+	if snapshot.JournalMode != "wal" || snapshot.BusyTimeoutMS <= 0 {
+		t.Fatalf("snapshot=%+v", snapshot)
+	}
+	if snapshot.CheckpointLog <= 0 || snapshot.CheckpointedFrames != 0 {
+		t.Fatalf("NOOP snapshot should observe pending WAL frames without checkpointing them: %+v", snapshot)
+	}
+}
+
 // newTestStoreRaw creates a store that runs migrations but skips the startup repair,
 // allowing tests to seed data and call repairEnrolledProjectSyncMutations themselves.
 func newTestStoreRaw(t *testing.T) *Store {

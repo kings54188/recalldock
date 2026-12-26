@@ -148,10 +148,8 @@ func TestSerialCallsFillTheLeaseBound(t *testing.T) {
 	server := reg.Servers["test"]
 	ctx := context.Background()
 
-	var roots []string
 	for i := 0; i < 3; i++ {
 		root := leaseRoot(t)
-		roots = append(roots, root)
 		l, err := p.acquire(ctx, "test", root, "s", server)
 		if err != nil {
 			t.Fatalf("serial call %d should have been granted: %v", i, err)

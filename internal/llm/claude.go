@@ -93,7 +93,7 @@ var validRelations = map[string]bool{
 func parseClaudeEnvelope(raw []byte) (Verdict, error) {
 	var env claudeEnvelope
 	if err := json.Unmarshal(raw, &env); err != nil {
-		return Verdict{}, fmt.Errorf("%w: outer envelope: %v", ErrInvalidJSON, err)
+		return Verdict{}, fmt.Errorf("%w: outer envelope: %w", ErrInvalidJSON, err)
 	}
 
 	// Strip markdown fences from the inner result string.
@@ -105,7 +105,7 @@ func parseClaudeEnvelope(raw []byte) (Verdict, error) {
 	// Parse the inner Verdict JSON.
 	var iv innerVerdict
 	if err := json.Unmarshal([]byte(inner), &iv); err != nil {
-		return Verdict{}, fmt.Errorf("%w: inner verdict: %v", ErrInvalidJSON, err)
+		return Verdict{}, fmt.Errorf("%w: inner verdict: %w", ErrInvalidJSON, err)
 	}
 
 	// Validate the relation verb.

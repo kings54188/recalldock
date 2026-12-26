@@ -149,15 +149,18 @@ func (s *Store) repairCandidateLineEndings() error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = rows.Close() }()
 	type candidateRow struct{ id, category, statement string }
 	var fixes []candidateRow
 	for rows.Next() {
 		var row candidateRow
 		if err := rows.Scan(&row.id, &row.category, &row.statement); err != nil {
-			_ = rows.Close()
 			return err
 		}
 		fixes = append(fixes, row)
+	}
+	if err := rows.Err(); err != nil {
+		return err
 	}
 	if err := rows.Close(); err != nil {
 		return err

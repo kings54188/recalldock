@@ -1293,13 +1293,3 @@ func newSyncID(prefix string) string {
 	}
 	return prefix + "-" + hex.EncodeToString(b)
 }
-
-func normalizeExistingSyncID(existing, prefix string) string {
-	if strings.TrimSpace(existing) != "" {
-		return existing
-	}
-	return newSyncID(prefix)
-}
-
-// privateTagRegex matches <private>...</private> tags and their contents.
-// Supports multiline and nested content. Case-insensitive.

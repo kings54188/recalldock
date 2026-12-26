@@ -1,9 +1,9 @@
 package sync
 
 import (
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -51,7 +51,7 @@ func decodeChunkJSON(r io.Reader) (ChunkData, error) {
 	if _, err := dec.Token(); err != nil {
 		return chunk, err
 	}
-	if _, err := dec.Token(); err != io.EOF {
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		if err == nil {
 			err = fmt.Errorf("unexpected data after chunk")
 		}
@@ -117,11 +117,11 @@ func (ft *FileTransport) readChunkData(id string) (ChunkData, error) {
 }
 
 func readGzipChunk(r io.Reader, id string) (ChunkData, error) {
-	gz, err := gzip.NewReader(r)
+	gz, err := acquireGzipReader(r)
 	if err != nil {
 		return ChunkData{}, err
 	}
-	defer gz.Close()
+	defer releaseGzipReader(gz)
 	hash := sha256.New()
 	limited := &io.LimitedReader{R: io.TeeReader(gz, hash), N: maxSyncJSONBytes + 1}
 	chunk, parseErr := decodeChunkJSON(limited)

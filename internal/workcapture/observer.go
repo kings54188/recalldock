@@ -359,7 +359,7 @@ func (o *Observer) PollOnce(ctx context.Context) {
 			if st, err := os.Stat(loc.Path); err == nil {
 				bindNow := o.cfg.Now()
 				o.mu.Lock()
-				boundIsLive, lastSize, lastMod = o.bindLocked(loc, targetCWD, st, bindNow)
+				_, lastSize, lastMod = o.bindLocked(loc, targetCWD, st, bindNow)
 				boundHost, boundSessionID, boundPath, boundTitle, boundCWD = loc.Host, loc.SessionID, loc.Path, loc.Title, targetCWD
 				startedAt = o.startedAt
 				o.mu.Unlock()

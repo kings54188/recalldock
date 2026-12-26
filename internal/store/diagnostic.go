@@ -73,8 +73,7 @@ type SyncMutationPayloadValidation struct {
 }
 
 // SQLiteLockSnapshot captures conservative SQLite lock/contention indicators.
-// wal_checkpoint(PASSIVE) is an observational probe for this diagnostic surface;
-// callers must not interpret it as a repair action.
+// The NOOP checkpoint mode observes WAL state without checkpointing it.
 type SQLiteLockSnapshot struct {
 	JournalMode        string `json:"journal_mode"`
 	BusyTimeoutMS      int    `json:"busy_timeout_ms"`
@@ -284,7 +283,7 @@ func (s *Store) ReadSQLiteLockSnapshot(ctx context.Context) (SQLiteLockSnapshot,
 	if err := s.db.QueryRowContext(ctx, `PRAGMA busy_timeout`).Scan(&snapshot.BusyTimeoutMS); err != nil {
 		return snapshot, err
 	}
-	if err := s.db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(PASSIVE)`).Scan(&snapshot.CheckpointBusy, &snapshot.CheckpointLog, &snapshot.CheckpointedFrames); err != nil {
+	if err := s.db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(NOOP)`).Scan(&snapshot.CheckpointBusy, &snapshot.CheckpointLog, &snapshot.CheckpointedFrames); err != nil {
 		return snapshot, err
 	}
 	return snapshot, nil

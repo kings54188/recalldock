@@ -181,11 +181,13 @@ func (s *Store) SearchDetailed(query string, opts SearchOptions) (*SearchRespons
 		response.QueryGroups = literalQueryGroups(termSource)
 	}
 	trace := make([]SearchTraceEntry, 0, len(flatResults)+8)
-	for _, candidate := range fuseSearchCandidates(positiveQuery, flatResults, nil, nil) {
-		trace = append(trace, SearchTraceEntry{
-			Stage: "flat_recall", CandidateID: candidate.result.ID, Path: candidate.result.MemoryPath,
-			Score: candidate.score, ScoreSource: candidate.result.ScoreSource, Reason: "fts_match",
-		})
+	if opts.Trace || opts.ExplainEmpty {
+		for _, candidate := range fuseSearchCandidates(positiveQuery, flatResults, nil, nil) {
+			trace = append(trace, SearchTraceEntry{
+				Stage: "flat_recall", CandidateID: candidate.result.ID, Path: candidate.result.MemoryPath,
+				Score: candidate.score, ScoreSource: candidate.result.ScoreSource, Reason: "fts_match",
+			})
+		}
 	}
 
 	var hierarchyResults []SearchResult
@@ -598,7 +600,10 @@ func (s *Store) findHierarchyNodes(query string, opts SearchOptions, maxDepth in
 			trace = append(trace, SearchTraceEntry{Stage: "hierarchy_nodes", Path: node.Path, Reason: "max_depth"})
 			continue
 		}
-		nodeText := normalizeSearchText(node.Path + "\n" + node.Abstract + "\n" + node.Overview)
+		normPath := normalizeSearchText(node.Path)
+		normAbstract := normalizeSearchText(node.Abstract)
+		normOverview := normalizeSearchText(node.Overview)
+		nodeText := normPath + "\n" + normAbstract + "\n" + normOverview
 		if len(clauseGroups) > 0 {
 			matchedAny := false
 			for _, groups := range clauseGroups {
@@ -613,7 +618,7 @@ func (s *Store) findHierarchyNodes(query string, opts SearchOptions, maxDepth in
 		} else if !matchesQueryGroups(nodeText, queryGroups, opts.MatchMode) {
 			continue
 		}
-		score := hierarchyTextScore(queryTerms, node.Path, node.Abstract, node.Overview)
+		score := hierarchyNormalizedTextScore(queryTerms, normPath, normAbstract, normOverview)
 		if score <= 0 {
 			continue
 		}
@@ -713,6 +718,14 @@ func (s *Store) findHierarchyObservations(opts SearchOptions, nodes []hierarchyN
 	}
 	defer rows.Close()
 
+	maxNodeScore := 0.0
+	nodeDepths := make([]int, len(nodes))
+	for i, node := range nodes {
+		if node.score > maxNodeScore {
+			maxNodeScore = node.score
+		}
+		nodeDepths[i] = pathDepth(node.node.Path)
+	}
 	results := make([]SearchResult, 0, 32)
 	scores := make(map[int64]float64)
 	trace := make([]SearchTraceEntry, 0, 32)
@@ -730,17 +743,12 @@ func (s *Store) findHierarchyObservations(opts SearchOptions, nodes []hierarchyN
 			continue
 		}
 		bestScore := 0.0
-		maxNodeScore := 0.0
-		for _, node := range nodes {
-			if node.score > maxNodeScore {
-				maxNodeScore = node.score
-			}
-		}
-		for _, node := range nodes {
+		resDepth := pathDepth(result.MemoryPath)
+		for i, node := range nodes {
 			if !pathWithin(result.MemoryPath, node.node.Path) {
 				continue
 			}
-			distance := pathDepth(result.MemoryPath) - pathDepth(node.node.Path)
+			distance := resDepth - nodeDepths[i]
 			if distance > maxDepth {
 				continue
 			}

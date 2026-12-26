@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -11,7 +13,40 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mark3labs/mcp-go/mcp"
 )
+
+func TestErrChangedIncludesServerRediscoveryCommand(t *testing.T) {
+	for _, part := range []string{"configuration_or_schema_changed", "recalldock gateway discover --server <id>", "new operator approval"} {
+		if !strings.Contains(ErrChanged.Error(), part) {
+			t.Fatalf("ErrChanged missing %q: %s", part, ErrChanged)
+		}
+	}
+}
+
+func TestMarshalToolSchemaPreservesEmptyAnnotationsForFingerprintStability(t *testing.T) {
+	tool := mcp.Tool{
+		Name:           "read_item",
+		Description:    "Read one item",
+		RawInputSchema: json.RawMessage(`{"type":"object"}`),
+	}
+	raw, err := marshalToolSchema(tool)
+	if err != nil {
+		t.Fatalf("marshalToolSchema: %v", err)
+	}
+	wantJSON := `{"annotations":{},"description":"Read one item","inputSchema":{"type":"object"},"name":"read_item"}`
+	if string(raw) != wantJSON {
+		t.Fatalf("marshalToolSchema = %s, want %s", raw, wantJSON)
+	}
+	wantSum := sha256.Sum256([]byte(wantJSON))
+	if got := Fingerprint(tool); got != hex.EncodeToString(wantSum[:]) {
+		t.Fatalf("Fingerprint(tool) = %s, want %x", got, wantSum)
+	}
+	if got := Fingerprint(&tool); got != hex.EncodeToString(wantSum[:]) {
+		t.Fatalf("Fingerprint(&tool) = %s, want %x", got, wantSum)
+	}
+}
 
 func sourceFixture(t *testing.T, format, text string) Source {
 	t.Helper()

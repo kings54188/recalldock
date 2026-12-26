@@ -58,7 +58,7 @@ func cmdProjectRegistry(cfg store.Config) {
 		fatal(errors.New("projects delete requires --confirm"))
 		return
 	}
-	if (budgetExplicit && sub != "activate") || (sub == "create" && (name == "" || id != "" || directory != "")) || (sub == "adopt" && (name == "" || id != "" || directory != "")) || (sub == "bind" && (id == "" || directory == "" || name != "")) || (sub == "activate" && (id == "" || directory != "" || name != "")) || (sub == "budget" && (id == "" || name != "" || directory != "")) || (sub == "registry" && (id != "" || name != "" || directory != "")) || (sub == "delete" && (projectID == "" || name != "" || directory != "" || confirm == false)) {
+	if (budgetExplicit && sub != "activate") || (sub == "create" && (name == "" || id != "" || directory != "")) || (sub == "adopt" && (name == "" || id != "" || directory != "")) || (sub == "bind" && (id == "" || directory == "" || name != "")) || (sub == "activate" && (id == "" || directory != "" || name != "")) || (sub == "budget" && (id == "" || name != "" || directory != "")) || (sub == "registry" && (id != "" || name != "" || directory != "")) || (sub == "delete" && (projectID == "" || name != "" || directory != "" || !confirm)) {
 		fatal(errors.New("use projects create --name NAME; projects adopt --name LEGACY_NAME; projects bind ID --directory ABS_PATH; projects activate ID; projects delete --project ID --confirm"))
 		return
 	}

@@ -15,7 +15,8 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-STATICCHECK = 'honnef.co/go/tools/cmd/staticcheck@v0.7.0'
+STATICCHECK = 'honnef.co/go/tools/cmd/staticcheck@v0.8.2'
+GOLANGCI_LINT = 'github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0'
 GOVULNCHECK = 'golang.org/x/vuln/cmd/govulncheck@v1.1.4'
 PACKAGES = ['./internal/store', './internal/sync']
 BENCHMARKS = {
@@ -57,8 +58,9 @@ def write_json(path: Path, data: object) -> None:
 
 def go_env(out: Path) -> dict[str, str]:
     env = dict(os.environ)
-    # Capture caches before isolating HOME; do not change the user's Go config.
-    caches = json.loads(subprocess.check_output(['go', 'env', '-json', 'GOCACHE', 'GOMODCACHE'], cwd=ROOT, text=True))
+    # Capture caches and module proxy settings before isolating HOME; do not
+    # change the user's Go config.
+    caches = json.loads(subprocess.check_output(['go', 'env', '-json', 'GOCACHE', 'GOMODCACHE', 'GOPROXY', 'GOSUMDB'], cwd=ROOT, text=True))
     env.update(caches)
     env.update({'HOME': str(out / 'home'), 'USERPROFILE': str(out / 'home'),
                 'RECALLDOCK_DATA_DIR': str(out / 'data'), 'GOMAXPROCS': '2'})
@@ -184,6 +186,81 @@ def finding_counts(findings: list[dict]) -> Counter:
     return Counter(json.dumps(finding, sort_keys=True) for finding in findings)
 
 
+def sorted_findings(counts: Counter) -> list[dict]:
+    items = [json.loads(item) for item in counts.elements()]
+    items.sort(key=lambda item: json.dumps(item, sort_keys=True))
+    return items
+
+
+def golangci_findings(text: str) -> list[dict]:
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError('golangci-lint JSON output must be an object')
+    report = data.get('Report') or {}
+    if isinstance(report, dict) and report.get('Error'):
+        raise ValueError(f'golangci-lint report error: {report["Error"]}')
+    raw_issues = data.get('Issues')
+    if raw_issues is None:
+        return []
+    if not isinstance(raw_issues, list):
+        raise ValueError('golangci-lint Issues must be a list or null')
+    findings = []
+    for item in raw_issues:
+        pos = item['Pos']
+        path = Path(pos['Filename'])
+        if path.is_absolute():
+            path = path.resolve().relative_to(ROOT)
+        findings.append({
+            'file': path.as_posix(),
+            'linter': item['FromLinter'],
+            'message': item['Text'],
+        })
+    return findings
+
+
+def golangci(args, out: Path, env: dict[str, str]) -> int:
+    tool_env = {**env, 'GOBIN': str(out / 'tools')}
+    built = run(['go', 'install', GOLANGCI_LINT], out, 'golangci-build.log', tool_env)
+    if built.returncode:
+        return built.returncode
+    executable = out / 'tools' / ('golangci-lint.exe' if os.name == 'nt' else 'golangci-lint')
+    report_path = out / 'golangci.json'
+    with (out / 'golangci.stdout').open('x', encoding='utf-8') as stdout, (out / 'golangci.stderr').open('x', encoding='utf-8') as stderr:
+        result = subprocess.run(
+            [str(executable), 'run', '--config', str(ROOT / '.golangci.yml'), f'--output.json.path={report_path}', './...'],
+            cwd=ROOT, env=env, stdout=stdout, stderr=stderr,
+        )
+    if not report_path.is_file():
+        print(f'golangci-lint failed without JSON report: see {out}', file=sys.stderr)
+        return 1
+    findings = golangci_findings(report_path.read_text(encoding='utf-8'))
+    if result.returncode not in (0, 1) or (result.returncode and not findings) or any(item['linter'] == 'typecheck' for item in findings):
+        print(f'golangci-lint tool/build failure: see {out}', file=sys.stderr)
+        return 1
+    if args.record:
+        write_json(args.record, {'format': 1, 'tool': GOLANGCI_LINT, 'findings': sorted_findings(finding_counts(findings))})
+        print(f'golangci-lint baseline recorded: {len(findings)} findings')
+        return 0
+    baseline = json.loads(args.baseline.read_text(encoding='utf-8'))
+    if baseline.get('format') != 1 or baseline.get('tool') != GOLANGCI_LINT:
+        raise ValueError('golangci-lint baseline tool/version mismatch')
+    current_counts = finding_counts(findings)
+    baseline_counts = finding_counts(baseline['findings'])
+    new = current_counts - baseline_counts
+    fixed = baseline_counts - current_counts
+    write_json(out / 'golangci-new.json', sorted_findings(new))
+    if args.tighten:
+        if new:
+            print(f'golangci-lint ratchet refused to tighten: {sum(new.values())} new finding(s) present', file=sys.stderr)
+            return 1
+        tightened = sorted_findings(current_counts & baseline_counts)
+        write_json(args.tighten, {'format': 1, 'tool': GOLANGCI_LINT, 'findings': tightened})
+        print(f'golangci-lint ratchet tightened: {len(baseline["findings"])} -> {len(tightened)} findings')
+        return 0
+    print(f'golangci-lint: {len(findings)} findings (baseline {len(baseline["findings"])}; {sum(new.values())} new; {sum(fixed.values())} fixed)')
+    return int(bool(new))
+
+
 def staticcheck(args, out: Path, env: dict[str, str]) -> int:
     tool_env = {**env, 'GOBIN': str(out / 'tools')}
     built = run(['go', 'install', STATICCHECK], out, 'staticcheck-build.log', tool_env)
@@ -220,13 +297,17 @@ def vuln(args, out: Path, env: dict[str, str]) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='mode', required=True)
-    for mode in ('bench', 'coverage', 'staticcheck', 'vuln'):
+    for mode in ('bench', 'coverage', 'staticcheck', 'golangci', 'vuln'):
         child = sub.add_parser(mode)
         child.add_argument('--out', type=path_arg, help='fresh report directory (default: retained temp directory)')
-        if mode in ('bench', 'staticcheck'):
+        if mode in ('bench', 'staticcheck', 'golangci'):
             group = child.add_mutually_exclusive_group()
             group.add_argument('--record', type=path_arg, help='create a NEW baseline file for review; never overwrite')
-            group.add_argument('--baseline', type=path_arg, default=ROOT / 'tools' / f'{mode}-baseline.json')
+            if mode == 'golangci':
+                group.add_argument('--tighten', type=path_arg, help='write a strictly tightened NEW baseline (monotonic ratchet; refuses new findings)')
+                child.add_argument('--baseline', type=path_arg, default=ROOT / 'tools' / 'golangci-baseline.json')
+            else:
+                group.add_argument('--baseline', type=path_arg, default=ROOT / 'tools' / f'{mode}-baseline.json')
         if mode == 'bench':
             child.add_argument('--source-root', type=path_arg, default=ROOT, help='checkout to measure using this benchmark suite')
     args = parser.parse_args()

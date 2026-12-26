@@ -3,9 +3,11 @@ package store
 import (
 	"errors"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 var errProjectRequired = errors.New("explicit project required for similarity scan")
@@ -20,7 +22,8 @@ type SimilarMemoryGroup struct {
 
 type similarityDoc struct {
 	observation Observation
-	tokens      map[string]struct{}
+	tokens      []uint32
+	contentLen  int
 }
 
 // SimilarMemoryGroups clusters active observations in one project by lexical
@@ -45,27 +48,28 @@ func (s *Store) SimilarMemoryGroups(project string, threshold float64, limit int
 	if err != nil {
 		return nil, err
 	}
-	docs := make([]similarityDoc, 0, len(recent))
-	for _, observation := range recent {
-		if observation.State() != ObservationStateActive {
-			continue
+
+	docs, df := buildSimilarityDocs(recent)
+	if len(docs) < 2 {
+		return []SimilarMemoryGroup{}, nil
+	}
+
+	// Remap token IDs into ascending document-frequency order via O(V + N)
+	// counting sort so rarest tokens have the smallest IDs.
+	remap, sharedCount := remapTokensByDF(df, len(docs))
+	for i := range docs {
+		toks := docs[i].tokens
+		for j, id := range toks {
+			toks[j] = remap[id]
 		}
-		text := observation.Title + " " + observation.EffectiveAbstract() + " " + observation.Content
-		tokens := similarityTokens(text)
-		if len(tokens) < 3 {
-			continue
-		}
-		docs = append(docs, similarityDoc{observation: observation, tokens: tokens})
+		slices.Sort(toks)
 	}
 
 	parent := make([]int, len(docs))
-	best := make([]float64, len(docs))
 	for i := range parent {
 		parent[i] = i
-		best[i] = 0
 	}
-	var find func(int) int
-	find = func(i int) int {
+	find := func(i int) int {
 		for parent[i] != i {
 			parent[i] = parent[parent[i]]
 			i = parent[i]
@@ -78,22 +82,75 @@ func (s *Store) SimilarMemoryGroups(project string, threshold float64, limit int
 			parent[rb] = ra
 		}
 	}
-	for i := 0; i < len(docs); i++ {
-		for j := i + 1; j < len(docs); j++ {
-			score := memorySimilarity(docs[i].tokens, docs[j].tokens)
-			if score < threshold {
+
+	// Process documents by ascending token count using exact AllPairs prefix
+	// filtering: for |a| <= |b|, score(a, b) <= inter/|a|, so any qualifying
+	// pair must share at least one token in a's prefix of size |a|-req+1.
+	// Tokens with df == 1 occupy IDs [0, numTokens-sharedCount) and can never
+	// match another document, so only IDs >= firstShared need posting lists.
+	firstShared := uint32(len(df) - sharedCount)
+	order := make([]int, len(docs))
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(i, j int) bool {
+		li, lj := len(docs[order[i]].tokens), len(docs[order[j]].tokens)
+		if li != lj {
+			return li < lj
+		}
+		return order[i] < order[j]
+	})
+
+	postings := make([][]int, sharedCount)
+	candEpoch := make([]uint32, len(docs))
+	candList := make([]int, 0, 32)
+	var epoch uint32
+
+	for _, b := range order {
+		toksB := docs[b].tokens
+		epoch++
+		candList = candList[:0]
+		for _, tok := range toksB {
+			if tok < firstShared {
 				continue
 			}
-			union(i, j)
-			if score > best[i] {
-				best[i] = score
-			}
-			if score > best[j] {
-				best[j] = score
+			for _, a := range postings[tok-firstShared] {
+				if candEpoch[a] == epoch {
+					continue
+				}
+				candEpoch[a] = epoch
+				candList = append(candList, a)
 			}
 		}
+		for _, a := range candList {
+			if find(a) == find(b) {
+				continue
+			}
+			inter := sortedIntersectCount(docs[a].tokens, toksB)
+			if similarityFromCounts(inter, len(docs[a].tokens), len(toksB)) >= threshold {
+				union(a, b)
+			}
+		}
+
+		// Index b's prefix for subsequent documents with |c| >= |b|.
+		req := int(math.Floor(threshold * float64(len(toksB))))
+		if req < 1 {
+			req = 1
+		}
+		prefixLen := len(toksB) - req + 1
+		if prefixLen > len(toksB) {
+			prefixLen = len(toksB)
+		}
+		for _, tok := range toksB[:prefixLen] {
+			if tok < firstShared {
+				continue
+			}
+			idx := tok - firstShared
+			postings[idx] = append(postings[idx], b)
+		}
 	}
-	groups := map[int][]int{}
+
+	groups := make(map[int][]int)
 	for i := range docs {
 		root := find(i)
 		groups[root] = append(groups[root], i)
@@ -108,30 +165,35 @@ func (s *Store) SimilarMemoryGroups(project string, threshold float64, limit int
 		longestIndex := members[0]
 		longest := -1
 		for _, index := range members {
-			if length := len([]rune(docs[index].observation.Content)); length > longest {
-				longest = length
+			if docs[index].contentLen > longest {
+				longest = docs[index].contentLen
 				longestIndex = index
 			}
 		}
-		filtered := make([]int, 0, len(members))
+		group.Observations = make([]Observation, 0, len(members))
 		for _, index := range members {
-			score := memorySimilarity(docs[longestIndex].tokens, docs[index].tokens)
-			if index != longestIndex && score < threshold {
-				continue
+			var score float64
+			if index == longestIndex {
+				score = 1.0
+			} else {
+				inter := sortedIntersectCount(docs[longestIndex].tokens, docs[index].tokens)
+				score = similarityFromCounts(inter, len(docs[longestIndex].tokens), len(docs[index].tokens))
+				if score < threshold {
+					continue
+				}
 			}
-			filtered = append(filtered, index)
 			group.Observations = append(group.Observations, docs[index].observation)
 			if score > group.Score {
 				group.Score = score
 			}
 		}
-		if len(filtered) < 2 {
+		if len(group.Observations) < 2 {
 			continue
 		}
 		// Suggest the longest body as the seed for a refined target.
 		longest = -1
 		for _, observation := range group.Observations {
-			if length := len([]rune(observation.Content)); length > longest {
+			if length := utf8.RuneCountInString(observation.Content); length > longest {
 				longest = length
 				group.SuggestedTarget = observation.ID
 			}
@@ -155,6 +217,119 @@ func (s *Store) SimilarMemoryGroups(project string, threshold float64, limit int
 	return out, nil
 }
 
+func buildSimilarityDocs(recent []Observation) ([]similarityDoc, []uint32) {
+	docs := make([]similarityDoc, 0, len(recent))
+	intern := make(map[string]uint32, len(recent)*16)
+	df := make([]uint32, 0, len(recent)*16)
+	seenEpoch := make([]uint32, 0, len(recent)*16)
+	var epoch uint32
+
+	for _, observation := range recent {
+		if observation.State() != ObservationStateActive {
+			continue
+		}
+		epoch++
+		toks := make([]uint32, 0, 32)
+		addToken := func(tok string) {
+			id, ok := intern[tok]
+			if !ok {
+				id = uint32(len(df))
+				intern[tok] = id
+				df = append(df, 0)
+				seenEpoch = append(seenEpoch, 0)
+			}
+			if seenEpoch[id] == epoch {
+				return
+			}
+			seenEpoch[id] = epoch
+			df[id]++
+			toks = append(toks, id)
+		}
+		// Tokenize the three fields separately (matches joining with " " since
+		// space always flushes words and Han runs) without allocating a joined string.
+		scanSimilarityTokens(observation.Title, addToken)
+		scanSimilarityTokens(observation.EffectiveAbstract(), addToken)
+		scanSimilarityTokens(observation.Content, addToken)
+		if len(toks) < 3 {
+			// Undo df increments for discarded short docs.
+			for _, id := range toks {
+				df[id]--
+			}
+			continue
+		}
+		docs = append(docs, similarityDoc{
+			observation: observation,
+			tokens:      toks,
+			contentLen:  utf8.RuneCountInString(observation.Content),
+		})
+	}
+	return docs, df
+}
+
+func remapTokensByDF(df []uint32, maxDocs int) (remap []uint32, sharedCount int) {
+	counts := make([]uint32, maxDocs+2)
+	for _, f := range df {
+		if int(f) > maxDocs {
+			f = uint32(maxDocs)
+		}
+		counts[f]++
+		if f >= 2 {
+			sharedCount++
+		}
+	}
+	offsets := make([]uint32, maxDocs+2)
+	var sum uint32
+	for i := range counts {
+		offsets[i] = sum
+		sum += counts[i]
+	}
+	remap = make([]uint32, len(df))
+	for id, f := range df {
+		if int(f) > maxDocs {
+			f = uint32(maxDocs)
+		}
+		remap[id] = offsets[f]
+		offsets[f]++
+	}
+	return remap, sharedCount
+}
+
+func sortedIntersectCount(a, b []uint32) int {
+	i, j, inter := 0, 0, 0
+	for i < len(a) && j < len(b) {
+		va, vb := a[i], b[j]
+		if va == vb {
+			inter++
+			i++
+			j++
+		} else if va < vb {
+			i++
+		} else {
+			j++
+		}
+	}
+	return inter
+}
+
+func similarityFromCounts(inter, lenA, lenB int) float64 {
+	if inter == 0 || lenA == 0 || lenB == 0 {
+		return 0
+	}
+	smallLen := lenA
+	if lenB < smallLen {
+		smallLen = lenB
+	}
+	jaccard := float64(inter) / float64(lenA+lenB-inter)
+	containment := float64(inter) / float64(smallLen)
+	// Containment catches a short note embedded in a long one; cap it so a
+	// generic title cannot match everything.
+	score := jaccard
+	if containment*0.9 > score {
+		score = containment * 0.9
+	}
+	return score
+}
+
 func memorySimilarity(a, b map[string]struct{}) float64 {
 	if len(a) == 0 || len(b) == 0 {
 		return 0
@@ -169,51 +344,51 @@ func memorySimilarity(a, b map[string]struct{}) float64 {
 			inter++
 		}
 	}
-	if inter == 0 {
-		return 0
+	return similarityFromCounts(inter, len(a), len(b))
+}
+
+func scanSimilarityTokens(text string, emit func(string)) {
+	lower := strings.ToLower(text)
+	wordStart := -1
+	wordRunes := 0
+	prevHanStart := -1
+
+	for i, r := range lower {
+		switch {
+		case unicode.Is(unicode.Han, r):
+			if wordRunes >= 2 {
+				emit(lower[wordStart:i])
+			}
+			wordStart = -1
+			wordRunes = 0
+			if prevHanStart >= 0 {
+				emit(lower[prevHanStart : i+utf8.RuneLen(r)])
+			}
+			prevHanStart = i
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			prevHanStart = -1
+			if wordStart < 0 {
+				wordStart = i
+			}
+			wordRunes++
+		default:
+			if wordRunes >= 2 {
+				emit(lower[wordStart:i])
+			}
+			wordStart = -1
+			wordRunes = 0
+			prevHanStart = -1
+		}
 	}
-	jaccard := float64(inter) / float64(len(a)+len(b)-inter)
-	containment := float64(inter) / float64(len(small))
-	// Containment catches a short note embedded in a long one; cap it so a
-	// generic title cannot match everything.
-	score := jaccard
-	if containment*0.9 > score {
-		score = containment * 0.9
+	if wordRunes >= 2 {
+		emit(lower[wordStart:])
 	}
-	return score
 }
 
 func similarityTokens(text string) map[string]struct{} {
-	tokens := map[string]struct{}{}
-	runes := []rune(strings.ToLower(text))
-	var word []rune
-	var han []rune
-	flushWord := func() {
-		if len(word) >= 2 {
-			tokens[string(word)] = struct{}{}
-		}
-		word = word[:0]
-	}
-	flushHan := func() {
-		for i := 0; i+1 < len(han); i++ {
-			tokens[string(han[i:i+2])] = struct{}{}
-		}
-		han = han[:0]
-	}
-	for _, r := range runes {
-		switch {
-		case unicode.Is(unicode.Han, r):
-			flushWord()
-			han = append(han, r)
-		case unicode.IsLetter(r) || unicode.IsDigit(r):
-			flushHan()
-			word = append(word, r)
-		default:
-			flushWord()
-			flushHan()
-		}
-	}
-	flushWord()
-	flushHan()
+	tokens := make(map[string]struct{}, 16)
+	scanSimilarityTokens(text, func(tok string) {
+		tokens[tok] = struct{}{}
+	})
 	return tokens
 }

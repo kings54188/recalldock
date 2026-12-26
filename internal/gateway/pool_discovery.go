@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -94,7 +93,7 @@ func (p *Pool) discoverWith(ctx context.Context, serverID string) (Server, Runti
 	}
 	records := make([]opsstore.ToolRecord, 0, len(tools))
 	for _, tool := range tools {
-		schema, err := json.Marshal(tool)
+		schema, err := marshalToolSchema(tool)
 		if err != nil {
 			conn.Close()
 			return Server{}, Runtime{}, "", nil, nil, errors.New("tool definition is not encodable")

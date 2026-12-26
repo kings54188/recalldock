@@ -136,7 +136,7 @@ func parseOpenCodeNDJSON(raw []byte) (Verdict, error) {
 	// Parse the inner Verdict JSON from the last text event.
 	var iv innerVerdict
 	if err := json.Unmarshal([]byte(lastTextContent), &iv); err != nil {
-		return Verdict{}, fmt.Errorf("%w: inner verdict from opencode text event: %v", ErrInvalidJSON, err)
+		return Verdict{}, fmt.Errorf("%w: inner verdict from opencode text event: %w", ErrInvalidJSON, err)
 	}
 
 	// Validate the relation verb.

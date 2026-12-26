@@ -6,8 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 	"unicode"
-
-	"golang.org/x/text/unicode/norm"
+	"unicode/utf8"
 )
 
 // cjkIndexMetadataKey tracks the active CJK FTS tokenization version.
@@ -88,48 +87,79 @@ func (s *Store) syncCJKIndex(tx *sql.Tx) error {
 }
 
 func cjkIndexText(value string) string {
-	value = norm.NFKC.String(value)
+	lower := normalizeSearchText(value)
 	var out strings.Builder
-	var run []rune
-	cjk := false
-	flush := func() {
-		if len(run) == 0 {
+	out.Grow(len(lower) * 2)
+	var hanBuf [32]rune
+	han := hanBuf[:0]
+	asciiStart := -1
+
+	flushASCII := func(end int) {
+		if asciiStart >= 0 {
+			out.WriteString(lower[asciiStart:end])
+			out.WriteByte(' ')
+			asciiStart = -1
+		}
+	}
+	flushHan := func() {
+		if len(han) == 0 {
 			return
 		}
-		if !cjk {
-			out.WriteString(string(run))
+		for _, r := range han {
+			out.WriteRune(r)
 			out.WriteByte(' ')
-		} else {
-			for i := range run {
-				out.WriteRune(run[i])
-				out.WriteByte(' ')
+		}
+		if len(han) <= 2 {
+			for _, r := range han {
+				out.WriteRune(r)
 			}
-			if len(run) <= 2 {
-				out.WriteString(string(run))
-				out.WriteByte(' ')
-			}
-			for n := 2; n <= 3; n++ {
-				for i := 0; i+n <= len(run); i++ {
-					out.WriteString(string(run[i : i+n]))
-					out.WriteByte(' ')
+			out.WriteByte(' ')
+		}
+		for n := 2; n <= 3; n++ {
+			for i := 0; i+n <= len(han); i++ {
+				for _, r := range han[i : i+n] {
+					out.WriteRune(r)
 				}
+				out.WriteByte(' ')
 			}
 		}
-		run = nil
+		han = han[:0]
 	}
-	for _, r := range strings.ToLower(value) {
-		isCJK := isCJKRune(r)
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			flush()
+
+	for i, r := range lower {
+		if r < utf8.RuneSelf {
+			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+				if len(han) > 0 {
+					flushHan()
+				}
+				if asciiStart < 0 {
+					asciiStart = i
+				}
+			} else {
+				flushASCII(i)
+				flushHan()
+			}
 			continue
 		}
-		if len(run) > 0 && isCJK != cjk {
-			flush()
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			flushASCII(i)
+			flushHan()
+			continue
 		}
-		cjk = isCJK
-		run = append(run, r)
+		if isCJKRune(r) {
+			flushASCII(i)
+			han = append(han, r)
+		} else {
+			if len(han) > 0 {
+				flushHan()
+			}
+			if asciiStart < 0 {
+				asciiStart = i
+			}
+		}
 	}
-	flush()
+	flushASCII(len(lower))
+	flushHan()
 	return out.String()
 }
 
@@ -159,44 +189,95 @@ var englishStopWords = map[string]bool{
 }
 
 func literalQueryTerms(query string) (terms, ignored []string) {
-	seen := map[string]bool{}
-	var run []rune
+	normalized := normalizeSearchText(query)
+	var seen map[string]struct{}
+	runStart := -1
 	cjk := false
-	flush := func() {
-		if len(run) == 0 {
-			return
+	hasTerm := func(term string) bool {
+		if seen != nil {
+			_, ok := seen[term]
+			return ok
 		}
-		term := string(run)
-		if !seen[term] {
-			seen[term] = true
-			switch term {
-			case "的", "了", "是", "在", "不", "和":
-				ignored = append(ignored, term)
-			default:
-				if !cjk && englishStopWords[term] {
-					// Reported as ignored rather than silently dropped, so a caller
-					// can see which words the query was reduced to.
-					ignored = append(ignored, term)
-					break
-				}
-				terms = append(terms, term)
+		for _, t := range terms {
+			if t == term {
+				return true
 			}
 		}
-		run = nil
+		for _, t := range ignored {
+			if t == term {
+				return true
+			}
+		}
+		return false
 	}
-	for _, r := range normalizeSearchText(query) {
-		isCJK := isCJKRune(r)
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			flush()
+	markSeen := func(term string) {
+		if seen != nil {
+			seen[term] = struct{}{}
+			return
+		}
+		if len(terms)+len(ignored) >= 8 {
+			seen = make(map[string]struct{}, 16)
+			for _, t := range terms {
+				seen[t] = struct{}{}
+			}
+			for _, t := range ignored {
+				seen[t] = struct{}{}
+			}
+			seen[term] = struct{}{}
+		}
+	}
+	flush := func(end int) {
+		if runStart < 0 {
+			return
+		}
+		term := normalized[runStart:end]
+		runStart = -1
+		if hasTerm(term) {
+			return
+		}
+		markSeen(term)
+		switch term {
+		case "的", "了", "是", "在", "不", "和":
+			ignored = append(ignored, term)
+		default:
+			if !cjk && englishStopWords[term] {
+				// Reported as ignored rather than silently dropped, so a caller
+				// can see which words the query was reduced to.
+				ignored = append(ignored, term)
+				return
+			}
+			terms = append(terms, term)
+		}
+	}
+	for i, r := range normalized {
+		if r < utf8.RuneSelf {
+			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+				if runStart >= 0 && cjk {
+					flush(i)
+				}
+				cjk = false
+				if runStart < 0 {
+					runStart = i
+				}
+			} else {
+				flush(i)
+			}
 			continue
 		}
-		if len(run) > 0 && isCJK != cjk {
-			flush()
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			flush(i)
+			continue
+		}
+		isCJK := isCJKRune(r)
+		if runStart >= 0 && isCJK != cjk {
+			flush(i)
 		}
 		cjk = isCJK
-		run = append(run, r)
+		if runStart < 0 {
+			runStart = i
+		}
 	}
-	flush()
+	flush(len(normalized))
 	return terms, ignored
 }
 
@@ -372,42 +453,76 @@ func (s *Store) searchCJKPreview(query string, opts SearchOptions, limit int) ([
 		return nil, err
 	}
 	defer ranked.Close()
-	var results []SearchResult
+	type previewHit struct {
+		id   int64
+		rank float64
+	}
+	hits := make([]previewHit, 0, limit)
 	for ranked.Next() {
-		var id int64
-		var rank float64
-		if err := ranked.Scan(&id, &rank); err != nil {
+		var h previewHit
+		if err := ranked.Scan(&h.id, &h.rank); err != nil {
 			return nil, err
 		}
-		obs, err := s.getObservationTx(tx, id)
-		if err != nil {
-			return nil, err
-		}
-		if hasExplicitNOT && matchesAnyExcludedClause(*obs, negClauses) {
-			continue
-		}
-		if !opts.IncludeStale {
-			valid, err := observationSourcesValidTx(tx, obs.SyncID)
-			if err != nil {
-				return nil, err
-			}
-			if !valid {
-				continue
-			}
-		}
-		if topicKeyExactMatch(obs.TopicKey, effectiveQuery) {
-			rank = -1000
-		}
-		results = append(results, SearchResult{Observation: *obs, Rank: rank, ScoreSource: "fts5_bm25"})
-		if len(results) == limit {
-			break
-		}
+		hits = append(hits, h)
 	}
 	if err := ranked.Err(); err != nil {
 		return nil, err
 	}
 	if err := ranked.Close(); err != nil {
 		return nil, err
+	}
+
+	var results []SearchResult
+	if len(hits) > 0 {
+		placeholders := make([]string, len(hits))
+		idArgs := make([]any, len(hits))
+		for i, h := range hits {
+			placeholders[i] = "?"
+			idArgs[i] = h.id
+		}
+		batchSQL := `SELECT ` + observationSelectColumns + ` FROM observations o WHERE o.id IN (` + strings.Join(placeholders, ",") + `)`
+		if !opts.IncludeStale {
+			batchSQL += " AND " + validObservationSourcesSQL("o")
+		}
+		obsRows, err := tx.Query(batchSQL, idArgs...)
+		if err != nil {
+			return nil, err
+		}
+		byID := make(map[int64]Observation, len(hits))
+		for obsRows.Next() {
+			r, err := scanSearchObservation(obsRows)
+			if err != nil {
+				obsRows.Close()
+				return nil, err
+			}
+			byID[r.ID] = r.Observation
+		}
+		if err := obsRows.Err(); err != nil {
+			obsRows.Close()
+			return nil, err
+		}
+		if err := obsRows.Close(); err != nil {
+			return nil, err
+		}
+
+		results = make([]SearchResult, 0, min(len(hits), limit))
+		for _, h := range hits {
+			obs, ok := byID[h.id]
+			if !ok {
+				continue
+			}
+			if hasExplicitNOT && matchesAnyExcludedClause(obs, negClauses) {
+				continue
+			}
+			rank := h.rank
+			if topicKeyExactMatch(obs.TopicKey, effectiveQuery) {
+				rank = -1000
+			}
+			results = append(results, SearchResult{Observation: obs, Rank: rank, ScoreSource: "fts5_bm25"})
+			if len(results) == limit {
+				break
+			}
+		}
 	}
 	if len(results) < limit {
 		terms, _ := literalQueryTerms(effectiveQuery)

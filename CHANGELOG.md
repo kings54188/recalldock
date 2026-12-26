@@ -1,21 +1,26 @@
 # Changelog
 
+本项目的所有重要变更记录在这里。提交信息遵循 [Conventional Commits](https://www.conventionalcommits.org/)。
+
+版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
+
+## 0.5.13 — 2026-12-26（Issue #10 修复、检索/聚类/同步性能优化、lint 棘轮与 Go 1.26 安全升级）
+
+- **fix(diagnostics)** 修复 Issue #10：`recalldock doctor --check sqlite_lock_contention` 改用 `PRAGMA wal_checkpoint(NOOP)` 观测 WAL 状态，避免只读诊断触发 WAL checkpoint 写入并与常驻 WAL 读连接冲突；同步补充 `ErrChanged` 的 `recalldock gateway discover --server <id>` 提示与 Windows `cwd_from_roots` 配置说明。
+- **perf(store)** 相似记忆聚类 `SimilarMemoryGroups` 改为基于整数词元表与精确 AllPairs 前缀过滤（N=400 耗时 50.15 ms → 6.13 ms，-87.8%，结果与朴素全对算法完全等价）；`searchCJKPreview` 消除循环内 N+1 SQL 查询并改为单次批量查询（CJK 预览检索 -68.7%，ASCII/SingleCJK -51%）；`containsSearchTerm` 改为零分配词边界扫描（`LexicalCoverage` -94.9%）；`literalQueryTerms`、`cjkIndexText` 消除逐词与 n-gram 堆分配。
+- **perf(sync)** 为 gzip 解压器与有界 JSON 缓冲引入 `sync.Pool`（`BenchmarkQualityReadGzip` 耗时 -55.5%、内存 -80.0%、分配 28 → 3）；本地同步导入改为按需懒扫描会话依赖、复用已构建 mutation 并采用类型化载荷结构（导入内存 -44.1%、分配 -40.8%）；增量导出跳过未导出项哈希并复用编码缓冲（内存 -42.0%）。
+- **quality(lint)** 落地 `golangci-lint v2.16.0` 单调棘轮（`.golangci.yml`、`tools/golangci-baseline.json`、`make quality-lint`、`tools/quality.py golangci --tighten`，只收紧不放松并接入 CI）；清理全仓 33 处死代码、修复 40 处 `errorlint` 包装/判定一致性问题、补全 SQL `rows.Err()` 与 `defer Close()`，`staticcheck` 基线由 52 项收紧至 9 项。
+- **security(deps)** 将 Go 工具链升级至 `1.26.12`，`github.com/mark3labs/mcp-go` 升级至 `v1.10.0`（保持空 `annotations` 规范输出以确保既有 `SchemaHash` 授权指纹 100% 兼容），`govulncheck` 可达安全漏洞由 21 项清零至 0 项（修复 20 项 Go 标准库漏洞与 `GO-2026-6911`）。
+- **build(release)** Linux 与 Windows 发布构建启用 `-ldflags="-s -w"` 剥离调试与符号表，单二进制体积由 37.78 MB 降至 28.94 MB（净减 -8.84 MB，-23.4%）。
+- **docs** 双语 README、Linux/Windows 安装文档与宿主插件 manifest 同步至 `0.5.13` 并更新 Go 1.26.12+ 源码构建说明，清理 `CHANGELOG.md` 顶部重复的 `0.5.11` 片段。
+- **compatibility** CLI/MCP 固定七工具、SQLite 双库 Schema、同步分块格式、Gateway 授权指纹、宿主插件与受保护安装回滚契约均保持向后兼容；源码编译最低 Go 版本要求提升至 1.26.12。
+
 ## 0.5.12 — 2026-12-17（实验轮 3：项目记忆洞察）
 
 - **feat(experimental/cli)** 新增 `timeline --project PROJECT` 项目时间线、只读 `memory merge-suggestions --project PROJECT` 相似记忆合并建议，以及只读 `projects health --project PROJECT` 项目健康报告。
 - **test(store/cli)** 使用合成记录覆盖时间线范围与顺序、项目隔离、合并建议只读行为及健康评分确定性。
 - **docs** 双语 README 补充新命令说明，Linux 与 Windows 安装文档同步到 0.5.12；这些能力仍属实验功能。
 - **build** `gate-full` 临时目录跟随 `TMPDIR`，便于隔离构建环境。
-
-## 0.5.11 — 2026-12-16（ChatGPT 导入文本保留修复；实验记忆洞察）
-
-- **feat(experimental/cli)** Add project-scoped chronological `timeline --project`, read-only `memory merge-suggestions`, and heuristic `projects health` report commands. Existing `timeline <observation_id>` behavior remains available.
-- **test(store)** Cover project/time-range isolation and deterministic health scoring with synthetic records.
-- **docs** Describe the new commands in the bilingual README.
-
-本项目的所有重要变更记录在这里。提交信息遵循 [Conventional Commits](https://www.conventionalcommits.org/)。
-
-版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
 
 ## 0.5.11 — 2026-12-16（ChatGPT 导入文本保留修复）
 

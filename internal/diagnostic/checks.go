@@ -220,7 +220,7 @@ func (c SQLiteLockContentionCheck) Run(ctx context.Context, scope Scope) (CheckR
 	}
 	snapshot, err := readSnapshot(ctx)
 	if err != nil {
-		finding := Finding{CheckID: c.Code(), Severity: SeverityError, ReasonCode: "sqlite_lock_probe_failed", Message: err.Error(), Why: "Doctor could not read SQLite lock state, so contention cannot be ruled out.", Evidence: mustJSON(map[string]any{"error": err.Error()}), SafeNextStep: "Close other Engram processes and rerun `recalldock doctor --check sqlite_lock_contention`.", RequiresConfirmation: false}
+		finding := Finding{CheckID: c.Code(), Severity: SeverityError, ReasonCode: "sqlite_lock_probe_failed", Message: err.Error(), Why: "Doctor could not read SQLite lock state, so contention cannot be ruled out.", Evidence: mustJSON(map[string]any{"error": err.Error()}), SafeNextStep: "Review SQLite availability and rerun `recalldock doctor --check sqlite_lock_contention`.", RequiresConfirmation: false}
 		return resultFromFindings(c.Code(), map[string]any{"probe": "failed"}, []Finding{finding}), nil
 	}
 	findings := make([]Finding, 0)
@@ -232,7 +232,7 @@ func (c SQLiteLockContentionCheck) Run(ctx context.Context, scope Scope) (CheckR
 			Message:              "SQLite lock probe reported contention indicators.",
 			Why:                  "Lock contention can cause writes or sync enrollment to fail; doctor only reports the condition and does not repair it.",
 			Evidence:             mustJSON(snapshot),
-			SafeNextStep:         "Stop other Engram processes, wait for active operations to finish, then rerun `recalldock doctor --check sqlite_lock_contention`.",
+			SafeNextStep:         "A resident WAL connection can make this snapshot busy as expected. Rerun during a quiet period; investigate further if writes also time out or fail.",
 			RequiresConfirmation: false,
 		})
 	}

@@ -8,6 +8,7 @@ Run them from the repository root. Python invocations use isolated mode.
 | make quality-bench | Five samples per benchmark; compare medians against tools/bench-baseline.json |
 | make quality-coverage | Full Go tests with atomic coverage; profile, function summary, HTML, JSON total |
 | make quality-static | Pinned staticcheck with staticcheck.conf; fail on findings beyond the reviewed baseline |
+| make quality-lint | Pinned golangci-lint v2 with .golangci.yml; monotonic ratchet baseline (only tightens, fails on any new finding) |
 | make quality-vuln | Pinned govulncheck against the current public vulnerability DB; nonzero on reachable vulnerabilities or tool errors |
 
 The Make targets select the exact Go version in go.mod. Each prints a retained
@@ -45,22 +46,32 @@ with a chosen older base is required; incompatible suites fail visibly.
 
 ## Static analysis and vulnerabilities
 
-staticcheck v0.7.0 supports the repository's Go 1.25 toolchain. The config
-inherits upstream checks and adds ST1005. The initial 52 findings are listed
+staticcheck v0.8.2 supports the repository's Go 1.26 toolchain. The config
+inherits upstream checks and adds ST1005. Remaining reviewed findings are listed
 individually in tools/staticcheck-baseline.json as technical debt. Matching
 uses file, diagnostic code, message and occurrence count; line-number-only
 movement does not create false positives. New findings fail; removed findings
 do not fail. To refresh, record a NEW file with the staticcheck --record
 option and review the changes. Do not add broad suppression rules.
 
+golangci-lint v2.16.0 runs `.golangci.yml` (`bodyclose`, `errcheck`, `errorlint`,
+`govet`, `ineffassign`, `misspell`, `rowserrcheck`, `sqlclosecheck`, `staticcheck`,
+`unconvert`, `unused`) against `tools/golangci-baseline.json` as a strict
+monotonic ratchet:
+- Any finding absent from the baseline (or appearing more times than recorded)
+  fails the gate (`exit 1`).
+- Use `python3 -I -B tools/quality.py golangci --tighten /tmp/new-golangci-baseline.json`
+  to shrink the baseline after fixing debt. `--tighten` computes the multiset
+  intersection of current and baseline findings and refuses to run if any new
+  finding exists, guaranteeing the ratchet only tightens and never loosens.
+
 govulncheck v1.1.4 uses source mode on ./..., reports reachable vulnerabilities
 as well as other affected modules/packages, and retains its full text output.
 Network/compile failures also fail. No vulnerability allowlist is used.
-The initial Go 1.25.10 scan found 36 reachable vulnerabilities across four
-modules and the standard library. CI marks this step advisory while a
-separate dependency maintenance task resolves that existing debt; the local
-command and Make target retain a failing exit status. This is not a clean
-security bill. The vulnerability database changes independently of source.
+Upgrading to Go 1.26.12 and mcp-go v1.10.0 cleared the prior 21 reachable
+vulnerabilities; CI keeps this step advisory because the public vulnerability
+database changes independently of source, while the local command and Make
+target retain a failing exit status.
 
 CI uploads reports using actions/upload-artifact even after a failed step.
 gate-fast includes the quality-script regression tests; the four heavyweight

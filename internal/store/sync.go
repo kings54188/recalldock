@@ -1005,6 +1005,7 @@ func (s *Store) repairEnrolledProjectSyncMutations() error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = rows.Close() }()
 	var projects []string
 	for rows.Next() {
 		var project string
@@ -1529,14 +1530,14 @@ func (s *Store) applyPulledMutationTx(tx *sql.Tx, mutation SyncMutation) error {
 	case SyncEntityDependency:
 		var payload syncDependencyPayload
 		if err := decodeSyncPayload([]byte(mutation.Payload), &payload); err != nil {
-			return fmt.Errorf("%w: decode dependency payload: %v", ErrApplyDead, err)
+			return fmt.Errorf("%w: decode dependency payload: %w", ErrApplyDead, err)
 		}
 		if err := validatePulledDependencyMutationEnvelope(mutation, payload.SyncID, payload.Project); err != nil {
-			return fmt.Errorf("%w: dependency mutation envelope: %v", ErrApplyDead, err)
+			return fmt.Errorf("%w: dependency mutation envelope: %w", ErrApplyDead, err)
 		}
 		if err := s.applyDependencyUpsertTx(tx, payload); err != nil {
 			if errors.Is(err, ErrCrossProjectDependency) {
-				return fmt.Errorf("%w: dependency mutation project binding: %v", ErrApplyDead, err)
+				return fmt.Errorf("%w: dependency mutation project binding: %w", ErrApplyDead, err)
 			}
 			return err
 		}
@@ -1544,14 +1545,14 @@ func (s *Store) applyPulledMutationTx(tx *sql.Tx, mutation SyncMutation) error {
 	case SyncEntityResourceDependency:
 		var payload syncResourceDependencyPayload
 		if err := decodeSyncPayload([]byte(mutation.Payload), &payload); err != nil {
-			return fmt.Errorf("%w: decode resource dependency payload: %v", ErrApplyDead, err)
+			return fmt.Errorf("%w: decode resource dependency payload: %w", ErrApplyDead, err)
 		}
 		if err := validatePulledDependencyMutationEnvelope(mutation, payload.SyncID, payload.Project); err != nil {
-			return fmt.Errorf("%w: resource dependency mutation envelope: %v", ErrApplyDead, err)
+			return fmt.Errorf("%w: resource dependency mutation envelope: %w", ErrApplyDead, err)
 		}
 		if err := s.applyResourceDependencyUpsertTx(tx, payload); err != nil {
 			if errors.Is(err, ErrCrossProjectResourceDependency) {
-				return fmt.Errorf("%w: resource dependency mutation project binding: %v", ErrApplyDead, err)
+				return fmt.Errorf("%w: resource dependency mutation project binding: %w", ErrApplyDead, err)
 			}
 			return err
 		}
@@ -1622,7 +1623,7 @@ func (s *Store) applyRelationUpsertTx(tx *sql.Tx, mutation SyncMutation) error {
 	// Step 1: decode payload.
 	var p syncRelationPayload
 	if err := decodeSyncPayload([]byte(mutation.Payload), &p); err != nil {
-		return fmt.Errorf("%w: decode relation payload: %v", ErrApplyDead, err)
+		return fmt.Errorf("%w: decode relation payload: %w", ErrApplyDead, err)
 	}
 
 	// Step 1b: required field validation — missing source_id or target_id is not
@@ -1864,7 +1865,7 @@ func (s *Store) applyObservationUpsertTx(tx *sql.Tx, payload syncObservationPayl
 	}
 
 	existing, err := s.getObservationBySyncIDTx(tx, payload.SyncID, true)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		memoryClass, classErr := resolveMemoryClass(payload.MemoryClass, payload.Type)
 		if classErr != nil {
 			return classErr
@@ -2047,7 +2048,7 @@ func (s *Store) applyObservationDeleteTx(tx *sql.Tx, payload syncObservationPayl
 		return err
 	}
 	existing, err := s.getObservationBySyncIDTx(tx, payload.SyncID, true)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
@@ -2090,7 +2091,7 @@ func (s *Store) applyPromptUpsertTx(tx *sql.Tx, payload syncPromptPayload) error
 
 	var existingID int64
 	err = tx.QueryRow(`SELECT id FROM user_prompts WHERE sync_id = ? ORDER BY id DESC LIMIT 1`, payload.SyncID).Scan(&existingID)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		if strings.TrimSpace(payload.CreatedAt) == "" {
 			_, err = s.execHook(tx,
 				`INSERT INTO user_prompts (sync_id, session_id, content, project) VALUES (?, ?, ?, ?)`,

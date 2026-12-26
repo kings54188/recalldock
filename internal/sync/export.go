@@ -1,7 +1,9 @@
 package sync
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -242,8 +244,24 @@ func (sy *Syncer) Export(createdBy string, project string) (*SyncResult, error) 
 }
 
 func exportedDataKey(value any) string {
-	payload, _ := json.Marshal(value)
-	return fmt.Sprintf("%x", sha256.Sum256(payload))
+	buf := jsonBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	err := json.NewEncoder(buf).Encode(value)
+	var sum [sha256.Size]byte
+	if err == nil {
+		raw := buf.Bytes()
+		if len(raw) > 0 && raw[len(raw)-1] == '\n' {
+			raw = raw[:len(raw)-1]
+		}
+		sum = sha256.Sum256(raw)
+	} else {
+		sum = sha256.Sum256(nil)
+	}
+	if buf.Cap() <= maxPooledJSONBufSize {
+		buf.Reset()
+		jsonBufPool.Put(buf)
+	}
+	return hex.EncodeToString(sum[:])
 }
 
 func exportedEntityKey(entity, id string) string {
@@ -271,19 +289,26 @@ func exportedObservationKey(observation store.Observation) string {
 func filterExportedData(chunk *store.ExportData, exported map[string]string) *ChunkData {
 	filtered := &ChunkData{}
 	for _, session := range chunk.Sessions {
-		if exported[exportedEntityKey(store.SyncEntitySession, session.ID)] != exportedDataKey(session) {
+		prev, ok := exported[exportedEntityKey(store.SyncEntitySession, session.ID)]
+		if !ok || prev != exportedDataKey(session) {
 			filtered.Sessions = append(filtered.Sessions, session)
 		}
 	}
 	for _, observation := range chunk.Observations {
-		if exported[exportedEntityKey(store.SyncEntityObservation, observation.SyncID)] != exportedObservationKey(observation) {
+		prev, ok := exported[exportedEntityKey(store.SyncEntityObservation, observation.SyncID)]
+		if !ok || prev != exportedObservationKey(observation) {
 			filtered.Observations = append(filtered.Observations, observation)
 		}
 	}
 	for _, prompt := range chunk.Prompts {
+		prev, ok := exported[exportedEntityKey(store.SyncEntityPrompt, prompt.SyncID)]
+		if !ok {
+			filtered.Prompts = append(filtered.Prompts, prompt)
+			continue
+		}
 		state := prompt
 		state.ID = 0
-		if exported[exportedEntityKey(store.SyncEntityPrompt, prompt.SyncID)] != exportedDataKey(state) {
+		if prev != exportedDataKey(state) {
 			filtered.Prompts = append(filtered.Prompts, prompt)
 		}
 	}
@@ -320,7 +345,8 @@ func (sy *Syncer) exportedChunkKeys(m *Manifest) (map[string]string, error) {
 func filterRelationMutationsForExport(mutations []store.SyncMutation, exported map[string]string) []store.SyncMutation {
 	filtered := make([]store.SyncMutation, 0, len(mutations))
 	for _, mutation := range mutations {
-		if exported[mutationIdentityKey(mutation)] != exportedMutationKey(mutation) {
+		prev, ok := exported[mutationIdentityKey(mutation)]
+		if !ok || prev != exportedMutationKey(mutation) {
 			filtered = append(filtered, mutation)
 		}
 	}

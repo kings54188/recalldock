@@ -359,7 +359,7 @@ func (s *Store) FindCandidates(savedID int64, opts CandidateOptions) ([]Candidat
 	err := s.db.QueryRow(
 		`SELECT title, ifnull(project,''), scope FROM observations WHERE id = ?`, savedID,
 	).Scan(&title, &project, &scope)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("FindCandidates: observation %d not found", savedID)
 	}
 	if err != nil {
@@ -397,6 +397,7 @@ func (s *Store) FindCandidates(savedID int64, opts CandidateOptions) ([]Candidat
 	if err != nil {
 		return nil, fmt.Errorf("FindCandidates: FTS5 query: %w", err)
 	}
+	defer func() { _ = rows.Close() }()
 	type rawCandidate struct {
 		id       int64
 		syncID   string
@@ -411,7 +412,7 @@ func (s *Store) FindCandidates(savedID int64, opts CandidateOptions) ([]Candidat
 		var rc rawCandidate
 		if err := rows.Scan(&rc.id, &rc.syncID, &rc.title, &rc.obsType, &rc.topicKey, &rc.score); err != nil {
 			if closeErr := rows.Close(); closeErr != nil {
-				return nil, fmt.Errorf("FindCandidates: scan: %w; close rows: %v", err, closeErr)
+				return nil, fmt.Errorf("FindCandidates: scan: %w; close rows: %w", err, closeErr)
 			}
 			return nil, fmt.Errorf("FindCandidates: scan: %w", err)
 		}
@@ -427,7 +428,7 @@ func (s *Store) FindCandidates(savedID int64, opts CandidateOptions) ([]Candidat
 	}
 	if err := rows.Err(); err != nil {
 		if closeErr := rows.Close(); closeErr != nil {
-			return nil, fmt.Errorf("FindCandidates: rows error: %w; close rows: %v", err, closeErr)
+			return nil, fmt.Errorf("FindCandidates: rows error: %w; close rows: %w", err, closeErr)
 		}
 		return nil, fmt.Errorf("FindCandidates: rows error: %w", err)
 	}
@@ -810,7 +811,7 @@ func (s *Store) JudgeBySemantic(p JudgeBySemanticParams) (string, error) {
 		actor := "engram"
 		kind := "system"
 
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			// Insert new row.
 			existingSyncID = newSyncID("rel")
 			if _, execErr := tx.Exec(`
@@ -1446,12 +1447,6 @@ func (s *Store) ScanProject(opts ScanOptions) (ScanResult, error) {
 	// ── Phase 4: semantic worker pool ─────────────────────────────────────────
 	if !opts.Semantic || len(semanticPairs) == 0 {
 		return result, result.scanError()
-	}
-
-	type pairResult struct {
-		judged  int
-		skipped int
-		errors  int
 	}
 
 	pairCh := make(chan candidatePair, len(semanticPairs))

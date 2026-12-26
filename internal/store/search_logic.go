@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -272,6 +273,25 @@ func hasFTSSyntax(query string) bool {
 	return false
 }
 
-func NormalizeSearchQuery(query string) string { return norm.NFKC.String(query) }
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
 
-func normalizeSearchText(text string) string { return strings.ToLower(norm.NFKC.String(text)) }
+func NormalizeSearchQuery(query string) string {
+	if isASCII(query) {
+		return query
+	}
+	return norm.NFKC.String(query)
+}
+
+func normalizeSearchText(text string) string {
+	if isASCII(text) {
+		return strings.ToLower(text)
+	}
+	return strings.ToLower(norm.NFKC.String(text))
+}

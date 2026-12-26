@@ -133,7 +133,7 @@ func (g *Guard) Execute(ctx context.Context, spec OperationSpec, fn func(attempt
 			streak := g.targetStreaks[spec.TargetKey]
 			g.mu.Unlock()
 			if streak >= g.policy.MaxConsecTargetFailures {
-				return backoff.Permanent(fmt.Errorf("%w: %v", ErrTargetTripwireOpen, callErr))
+				return backoff.Permanent(fmt.Errorf("%w: %w", ErrTargetTripwireOpen, callErr))
 			}
 		}
 		if _, gateErr := g.CanAttemptOrRetry(spec, true); gateErr != nil {

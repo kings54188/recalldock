@@ -726,13 +726,6 @@ func localTime(utc string) string {
 	return sanitizeText(timeutil.FormatLocal(utc))
 }
 
-func renderObservationState(state string) string {
-	if state == "needs_review" {
-		return stateWarningBadgeStyle.Render(state)
-	}
-	return detailValueStyle.Render(sanitizeText(state))
-}
-
 func formatReviewDate(value string) string {
 	trimmed := strings.TrimSpace(sanitizeText(value))
 	formats := []string{"2006-01-02 15:04:05", time.RFC3339, time.RFC3339Nano, "2006-01-02"}

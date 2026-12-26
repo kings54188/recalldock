@@ -49,18 +49,6 @@ func (a llmRunnerAdapter) Compare(ctx context.Context, prompt string) (store.Sem
 	}, nil
 }
 
-// ─── llmBuildPrompt ───────────────────────────────────────────────────────────
-
-// llmBuildPrompt adapts store.ObservationSnippet to llm.ObservationSnippet and
-// delegates to llm.BuildPrompt. Used by both CLI and HTTP server codepaths to
-// ensure prompt generation is consistent.
-func llmBuildPrompt(a, b store.ObservationSnippet) string {
-	return llm.BuildPrompt(
-		llm.ObservationSnippet{ID: a.SyncID, Title: a.Title, Type: a.Type, Content: a.Content},
-		llm.ObservationSnippet{ID: b.SyncID, Title: b.Title, Type: b.Type, Content: b.Content},
-	)
-}
-
 // ─── resolveAgentRunner ───────────────────────────────────────────────────────
 
 // resolveAgentRunner reads RECALLDOCK_AGENT_CLI and calls agentRunnerFactory to

@@ -16,13 +16,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/pelletier/go-toml/v2"
 	"gopkg.in/yaml.v3"
 )
 
 var (
 	ErrApproval    = errors.New("approval_required: an operator must approve this exact server/configuration/tool; model confirmation is not permission")
-	ErrChanged     = errors.New("configuration_or_schema_changed: rediscover and obtain a new operator approval; do not retry the call")
+	ErrChanged     = errors.New("configuration_or_schema_changed: run `recalldock gateway discover --server <id>`, review the refreshed definition, and obtain a new operator approval; do not retry the call")
 	ErrUnavailable = errors.New("backend_unavailable: check the original configuration or authentication; no automatic retry")
 	ErrLease       = errors.New("lease_not_available: it expired, was released, belongs to another gateway session, or was issued for a different server/root; retry without lease to acquire a fresh one")
 	ErrUnknown     = errors.New("outcome_unknown: the request may have executed; verify external state before any retry")
@@ -85,8 +86,43 @@ type Runtime struct {
 	BearerTokenEnvVar string            `json:"bearer_token_env_var"`
 }
 
+// marshalToolSchema preserves canonical JSON compatibility with mcp-go v0.44
+// (where empty ToolAnnotation always serialized as `"annotations":{}`), so
+// cached tool schemas and operator-approved SchemaHash grants do not drift
+// across mcp-go v1.x upgrades.
+func marshalToolSchema(tool mcp.Tool) ([]byte, error) {
+	body, err := json.Marshal(tool)
+	if err != nil {
+		return nil, err
+	}
+	if tool.Annotations != (mcp.ToolAnnotation{}) {
+		return body, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return body, nil
+	}
+	if _, exists := fields["annotations"]; !exists {
+		fields["annotations"] = json.RawMessage("{}")
+		return json.Marshal(fields)
+	}
+	return body, nil
+}
+
 func Fingerprint(v any) string {
-	body, _ := json.Marshal(v)
+	var body []byte
+	switch tool := v.(type) {
+	case mcp.Tool:
+		body, _ = marshalToolSchema(tool)
+	case *mcp.Tool:
+		if tool != nil {
+			body, _ = marshalToolSchema(*tool)
+		} else {
+			body, _ = json.Marshal(v)
+		}
+	default:
+		body, _ = json.Marshal(v)
+	}
 	hash := sha256.Sum256(body)
 	return hex.EncodeToString(hash[:])
 }

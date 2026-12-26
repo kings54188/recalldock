@@ -44,12 +44,12 @@ By default on native Windows, RecallDock keeps its binary, databases, and host c
 
 ## Guided Interactive Install (Recommended)
 
-> **Release Status**: `0.5.12` is the current release target; download the packages below from GitHub Releases after publication.
+> **Release Status**: `0.5.13` is the current release target; download the packages below from GitHub Releases after publication.
 
-1. Download `recalldock_0.5.12_windows_amd64.zip` and `checksums.txt` from [GitHub Releases](https://github.com/kings54188/recalldock/releases).
+1. Download `recalldock_0.5.13_windows_amd64.zip` and `checksums.txt` from [GitHub Releases](https://github.com/kings54188/recalldock/releases).
 2. Verify SHA256 against `checksums.txt` in PowerShell:
    ```powershell
-   $zip = "recalldock_0.5.12_windows_amd64.zip"
+   $zip = "recalldock_0.5.13_windows_amd64.zip"
    $actual = (Get-FileHash .\$zip -Algorithm SHA256).Hash.ToLower()
    $expected = ((Select-String -Path .\checksums.txt -Pattern "\b$([regex]::Escape($zip))$").Line -split '\s+')[0].ToLower()
    if ($actual -eq $expected) { "OK: SHA256 matches ($actual)" } else { throw "SHA256 mismatch: $actual != $expected" }
@@ -81,7 +81,7 @@ $PlanSha256 = "replace-with-plan-sha256"
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\install-windows.ps1 `
   -Hosts codex,claude-code `
   -Apply -ExpectedSha256 $PlanSha256 `
-  -BackupDir "$env:LOCALAPPDATA\RecallDock\install-backups\0.5.12"
+  -BackupDir "$env:LOCALAPPDATA\RecallDock\install-backups\0.5.13"
 ```
 
 ---
@@ -94,6 +94,30 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\install-windows.
 | **Claude Code** | `%LOCALAPPDATA%\RecallDock\claude-gateway.json` + `recalldock-claude.cmd` | Config generation, JSON escaping, and rollback verified; live interactive Windows Claude session unverified. |
 | **Antigravity CLI (`agy`)** | Bundled `marketplace\plugins\antigravity` (`recalldock.exe` entrypoint) | Plugin manifest & MCP config verified; live interactive Windows AGY model session unverified. |
 | **DSH** | — | Not verified / unsupported on native Windows in this release. |
+
+### DSH backend working directories on Windows
+
+For a DSH backend that is available in your environment, `cwd_from_roots` lets the gateway accept calls for explicitly listed local working directories. It is empty by default, so this capability is inactive until an operator adds roots. Merge this snippet into the `dsh` server entry in `%LOCALAPPDATA%\RecallDock\gateway.json`; review and approve each directory individually:
+
+```json
+{
+  "servers": {
+    "dsh": {
+      "cwd_from_roots": [
+        "C:\\Users\\Alice\\Projects\\approved-project"
+      ]
+    }
+  }
+}
+```
+
+After changing the registry, refresh that backend and review the discovered tools and schemas before approving any call:
+
+```powershell
+recalldock gateway discover --server dsh
+```
+
+Each approved directory is a separate boundary. Add another entry only after reviewing that directory; do not grant a parent such as `C:\Users\Alice` to cover unrelated projects. This setting does not install or enable DSH on native Windows.
 
 ---
 

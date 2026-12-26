@@ -63,33 +63,33 @@ A live interactive Windows session has not yet been run for Codex, Antigravity, 
 
 ## Download & Quick Install
 
-> This source tree is version `0.5.12`. For the corresponding Linux and Windows packages, see [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.5.12).
+> This source tree is version `0.5.13`. For the corresponding Linux and Windows packages, see [GitHub Releases](https://github.com/kings54188/recalldock/releases/tag/v0.5.13).
 
 > **Upgrading from 0.3.x requires downtime.** Stop all RecallDock processes before switching to the new advisory locks. Follow the preflight and rollback steps in the [lock migration guide](docs/ADVISORY-LOCKS.md).
 
 ### Linux (`x86_64` / `amd64`)
 
-1. Download `recalldock_0.5.12_linux_amd64.tar.gz` and `checksums.txt`, then verify:
+1. Download `recalldock_0.5.13_linux_amd64.tar.gz` and `checksums.txt`, then verify:
    ```sh
    sha256sum -c checksums.txt --ignore-missing
    ```
 2. Extract to a permanent versioned directory (do not delete this directory later):
    ```sh
    mkdir -p ~/.local/share/recalldock/releases
-   tar -xzf recalldock_0.5.12_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
-   mv ~/.local/share/recalldock/releases/recalldock_0.5.12_linux_amd64 ~/.local/share/recalldock/releases/0.5.12
+   tar -xzf recalldock_0.5.13_linux_amd64.tar.gz -C ~/.local/share/recalldock/releases
+   mv ~/.local/share/recalldock/releases/recalldock_0.5.13_linux_amd64 ~/.local/share/recalldock/releases/0.5.13
    ```
 3. Run the guided installer (auto-detects your release path, home directory, and installed hosts, shows every change and automatic backup path, and asks `[y/N]` before modifying anything):
    ```sh
-   python3 ~/.local/share/recalldock/releases/0.5.12/tools/install-local.py --interactive
+   python3 ~/.local/share/recalldock/releases/0.5.13/tools/install-local.py --interactive
    ```
    Verify with `recalldock version`. For scripted non-interactive install, custom `--host` flags, upgrade, and rollback options, see [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
 ### Windows (`x64` / `amd64` Native — No WSL2 or Admin Required)
 
-1. Download `recalldock_0.5.12_windows_amd64.zip` and `checksums.txt`, then verify the SHA256 in PowerShell.
+1. Download `recalldock_0.5.13_windows_amd64.zip` and `checksums.txt`, then verify the SHA256 in PowerShell.
    ```powershell
-   $zip = "recalldock_0.5.12_windows_amd64.zip"
+   $zip = "recalldock_0.5.13_windows_amd64.zip"
    $actual = (Get-FileHash .\$zip -Algorithm SHA256).Hash.ToLower()
    $expected = ((Select-String -Path .\checksums.txt -Pattern "\b$([regex]::Escape($zip))$").Line -split '\s+')[0].ToLower()
    if ($actual -eq $expected) { "OK: SHA256 matches ($actual)" } else { throw "SHA256 mismatch: $actual != $expected" }
@@ -102,13 +102,13 @@ A live interactive Windows session has not yet been run for Codex, Antigravity, 
 
 > **Unsigned Binary Notice**: `recalldock.exe` is currently unsigned, so Windows SmartScreen may show a warning on first launch. Verify the SHA256 hash against official `checksums.txt` (step 1 above) rather than disabling Windows security protections. See [docs/WINDOWS.md](docs/WINDOWS.md) for PowerShell 5.1/7 notes and PATH setup.
 
-### Build from Source (Go 1.25.10+)
+### Build from Source (Go 1.26.12+)
 
 ```sh
 git clone https://github.com/kings54188/recalldock.git
 cd recalldock
 go test -count=1 ./...
-go build -ldflags='-X main.version=dev' -o /tmp/recalldock ./cmd/recalldock
+go build -trimpath -ldflags='-s -w -X main.version=dev' -o /tmp/recalldock ./cmd/recalldock
 ```
 
 ---

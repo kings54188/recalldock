@@ -249,7 +249,7 @@ func invalidConfigResult(path string, err error) DetectionResult {
 		Project: "",
 		Source:  SourceConfig,
 		Path:    path,
-		Error:   fmt.Errorf("%w: %v", ErrInvalidConfig, err),
+		Error:   fmt.Errorf("%w: %w", ErrInvalidConfig, err),
 	}
 }
 

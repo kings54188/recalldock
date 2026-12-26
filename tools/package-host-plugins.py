@@ -49,7 +49,7 @@ if subprocess.check_output(['go', 'env', 'GOOS'], cwd=root, text=True).strip() !
     raise SystemExit('automatic project provisioning is currently supported only on Linux')
 if subprocess.check_output(['go', 'env', 'GOARCH'], cwd=root, text=True).strip() != subprocess.check_output(['go', 'env', 'GOHOSTARCH'], cwd=root, text=True).strip():
     raise SystemExit('complete packages require native-architecture runtime validation')
-subprocess.run(['go', 'build', '-trimpath', '-ldflags=-X main.version=' + args.version,
+subprocess.run(['go', 'build', '-trimpath', '-ldflags=-s -w -X main.version=' + args.version,
                 '-o', str(out / 'runtime/recalldock'), './cmd/recalldock'], cwd=root, env=env, check=True)
 # A package must launch the small gateway, preserve hooks, and never initialize
 # long-term knowledge just to expose its fixed tool list.
