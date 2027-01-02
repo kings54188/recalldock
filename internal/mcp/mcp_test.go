@@ -6231,20 +6231,20 @@ func TestServerInstructionsDefaultNoBlindLoadOrSave(t *testing.T) {
 // and MCPConfig.Limit are forwarded to FindCandidates. REQ-001 requires
 // configurability via Config; the existing MCPConfig struct was empty.
 //
-// Strategy: set BM25Floor to a very strict value (0.0) via MCPConfig. Even with
-// two similar observations in the store, no candidate should score >= 0 (BM25
-// scores are always negative), so candidates[] must be empty. Without the fix,
-// MCPConfig.BM25Floor would be ignored and the default -2.0 would be used,
-// returning at least one candidate — causing the assertion to fail.
+// Strategy: set BM25Floor to a very strict value (-100.0) via MCPConfig. Even
+// with two similar observations in the store, no candidate scores <= -100.0
+// (SQLite FTS5 BM25 is negative; more negative = stronger match), so
+// candidates[] must be empty. Without the fix, MCPConfig.BM25Floor would be
+// ignored and the default would be used, returning at least one candidate.
 func TestHandleSave_MCPConfig_OverridesDefaults(t *testing.T) {
 	s := newMCPTestStore(t)
 
 	// Helper to create float64 pointer.
 	ptrF := func(v float64) *float64 { return &v }
 
-	// Create MCP server with strict BM25Floor override — nothing should score >= 0.
+	// Create MCP server with strict BM25Floor override — nothing scores <= -100.0.
 	cfg := MCPConfig{
-		BM25Floor: ptrF(0.0),
+		BM25Floor: ptrF(-100.0),
 	}
 	h := handleSave(s, cfg, NewSessionActivity(10*time.Minute))
 
@@ -6278,14 +6278,14 @@ func TestHandleSave_MCPConfig_OverridesDefaults(t *testing.T) {
 		t.Fatalf("response is not valid JSON: %v — got %q", err, text)
 	}
 
-	// With BM25Floor=0.0 configured, no candidate can pass (BM25 scores are always negative).
+	// With BM25Floor=-100.0 configured, no candidate can pass.
 	// judgment_required must be false or absent.
 	if jr, ok := envelope["judgment_required"].(bool); ok && jr {
-		t.Fatalf("expected judgment_required=false with strict BM25Floor=0.0 override, got true — MCPConfig.BM25Floor may not be wired")
+		t.Fatalf("expected judgment_required=false with strict BM25Floor=-100.0 override, got true — MCPConfig.BM25Floor may not be wired")
 	}
 	if cands, ok := envelope["candidates"]; ok {
 		if arr, ok := cands.([]any); ok && len(arr) > 0 {
-			t.Fatalf("expected no candidates with BM25Floor=0.0 override, got %d — MCPConfig.BM25Floor may not be wired", len(arr))
+			t.Fatalf("expected no candidates with BM25Floor=-100.0 override, got %d — MCPConfig.BM25Floor may not be wired", len(arr))
 		}
 	}
 }

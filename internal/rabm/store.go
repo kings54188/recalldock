@@ -86,18 +86,32 @@ func UpdateSession(dataDir, host, sessionID string, fn func(st *SessionState) er
 	}
 
 	lockPath := filepath.Join(rtDir, "session-"+key+".lock")
-	if info, lerr := os.Lstat(lockPath); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
-		return ErrSymlinkRejected
+	var lf *os.File
+	for attempt := 0; attempt < 3; attempt++ {
+		if info, lerr := os.Lstat(lockPath); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+			return ErrSymlinkRejected
+		}
+		f, openErr := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+		if openErr != nil {
+			return openErr
+		}
+		if err := lockFileExclusive(f); err != nil {
+			_ = f.Close()
+			return fmt.Errorf("lock session state: %w", err)
+		}
+		fdInfo, statErr := f.Stat()
+		pathInfo, lstatErr := os.Lstat(lockPath)
+		if statErr == nil && lstatErr == nil && os.SameFile(fdInfo, pathInfo) {
+			lf = f
+			break
+		}
+		_ = unlockFile(f)
+		_ = f.Close()
 	}
-	lf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return err
+	if lf == nil {
+		return errors.New("lock session state: lock file inode changed")
 	}
 	defer lf.Close()
-
-	if err := lockFileExclusive(lf); err != nil {
-		return fmt.Errorf("lock session state: %w", err)
-	}
 	defer func() {
 		_ = unlockFile(lf)
 	}()
@@ -243,7 +257,6 @@ func SweepExpiredWithCap(dataDir string, ttl time.Duration, maxKeep int, dryRun 
 				if os.Remove(statePath) == nil {
 					evicted = true
 				}
-				_ = os.Remove(lockPath)
 			}
 			_ = unlockFile(lf)
 			_ = lf.Close()

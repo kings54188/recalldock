@@ -56,7 +56,7 @@ func TestTieredSweepKeepsHighConfidenceHistoricalClaimInReview(t *testing.T) {
 	r, err := s.CommitMemoryCandidates(CommitMemoryCandidatesParams{
 		SessionID: "candidate-session", Project: "candidate-project",
 		Candidates: []MemoryCandidateInput{{
-			Category: CandidateCategoryDecision, Statement: "A high-confidence historical decision whose reference is no longer resolvable",
+			Category: CandidateCategoryProcedure, Statement: "A high-confidence historical procedure whose reference is no longer resolvable",
 			Confidence: 0.96, EvidenceRefs: []CandidateEvidenceRef{{Kind: EvidenceKindSource, Ref: "historical note without a current file"}},
 		}},
 	})
@@ -91,7 +91,7 @@ func TestCandidateCommitDoesNotSweepAnotherProject(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			foreign, err := s.CommitMemoryCandidates(CommitMemoryCandidatesParams{SessionID: "foreign-session", Project: "foreign-project", Candidates: []MemoryCandidateInput{{Category: CandidateCategoryDecision, Statement: "Keep explicitly selected project admission isolated", Confidence: 0.9, EvidenceRefs: []CandidateEvidenceRef{{Kind: EvidenceKindObservation, Ref: source.SyncID, Digest: snapshot.SnapshotSHA256}}}}})
+			foreign, err := s.CommitMemoryCandidates(CommitMemoryCandidatesParams{SessionID: "foreign-session", Project: "foreign-project", Candidates: []MemoryCandidateInput{{Category: CandidateCategoryProcedure, Statement: "Keep explicitly selected project admission isolated", Confidence: 0.9, EvidenceRefs: []CandidateEvidenceRef{{Kind: EvidenceKindObservation, Ref: source.SyncID, Digest: snapshot.SnapshotSHA256}}}}})
 			if err != nil {
 				t.Fatal(err)
 			}

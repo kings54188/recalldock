@@ -1644,3 +1644,258 @@ func TestDiscoverUpdateFailureRestoresPreviousCatalog(t *testing.T) {
 		t.Fatalf("failed refresh did not restore previous catalog: before=%q after=%q", previous.ConfigHash, current.ConfigHash)
 	}
 }
+
+func TestCanceledOwnerDoesNotEvictLeaseClaimedByWaiterBeforeReleasePendingOwner(t *testing.T) {
+	p, server, release := gatedPoolFixture(t)
+	root := leaseRoot(t)
+
+	published := make(chan *lease, 1)
+	allowOwnerRelease := make(chan struct{})
+	p.testPendingTransition = func(stage string, l *lease) {
+		if stage == "published" {
+			published <- l
+			<-allowOwnerRelease
+		}
+	}
+
+	ownerCtx, cancelOwner := context.WithCancel(context.Background())
+	type result struct {
+		lease *lease
+		err   error
+	}
+	ownerDone := make(chan result, 1)
+	go func() {
+		l, err := p.acquire(ownerCtx, "test", root, "s", server)
+		ownerDone <- result{lease: l, err: err}
+	}()
+	waitForPending(t, p)
+
+	waiterDone := make(chan result, 1)
+	go func() {
+		l, err := p.acquire(context.Background(), "test", root, "s", server)
+		waiterDone <- result{lease: l, err: err}
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		p.mu.Lock()
+		var waiters int
+		for _, pending := range p.pending {
+			waiters = pending.waiters
+		}
+		p.mu.Unlock()
+		if waiters == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("waiter did not join pending connect")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	// Owner cancels while waiter is waiting, then backend finishes connecting.
+	cancelOwner()
+	release()
+
+	// Owner published the lease and is paused BEFORE releasePendingOwner.
+	// Waiter wakes up, decrements pending.waiters to 0, and claims the lease.
+	pubLease := <-published
+	waiterRes := <-waiterDone
+	if waiterRes.err != nil || waiterRes.lease != pubLease {
+		t.Fatalf("waiter failed to claim published lease: lease=%v err=%v", waiterRes.lease, waiterRes.err)
+	}
+
+	// Now let owner run releasePendingOwner while pending.waiters == 0.
+	close(allowOwnerRelease)
+	ownerRes := <-ownerDone
+	if ownerRes.lease != nil || ownerRes.err == nil {
+		t.Fatalf("canceled owner should not receive lease: lease=%v err=%v", ownerRes.lease, ownerRes.err)
+	}
+
+	// Waiter's active stateful lease must remain registered, unreleased, and alive.
+	pubLease.mu.Lock()
+	released := pubLease.released
+	refs := pubLease.refs
+	pubLease.mu.Unlock()
+	if released || refs != 1 {
+		t.Fatalf("releasePendingOwner corrupted waiter's active lease: released=%v refs=%d", released, refs)
+	}
+	if !pubLease.conn.Alive() {
+		t.Fatal("releasePendingOwner killed waiter's active backend")
+	}
+	p.mu.Lock()
+	indexed := p.leases[pubLease.token]
+	p.mu.Unlock()
+	if indexed != pubLease {
+		t.Fatal("releasePendingOwner evicted waiter's active lease from pool")
+	}
+
+	// Finishing waiter's call must leave the stateful lease alive for reuse.
+	pubLease.done()
+	if !pubLease.conn.Alive() {
+		t.Fatal("stateful lease was killed when waiter finished its call")
+	}
+	if err := p.Release(pubLease.token); err != nil {
+		t.Fatalf("release waiter lease: %v", err)
+	}
+}
+
+func TestOwnerCanceledAfterPublishDoesNotEvictLeaseReusedByNewCaller(t *testing.T) {
+	p, server, release := gatedPoolFixture(t)
+	root := leaseRoot(t)
+
+	published := make(chan *lease, 1)
+	allowOwnerReturn := make(chan struct{})
+	p.testPendingTransition = func(stage string, l *lease) {
+		if stage == "published" {
+			published <- l
+			<-allowOwnerReturn
+		}
+	}
+
+	ownerCtx, cancelOwner := context.WithCancel(context.Background())
+	type result struct {
+		lease *lease
+		err   error
+	}
+	ownerDone := make(chan result, 1)
+	go func() {
+		l, err := p.acquire(ownerCtx, "test", root, "s", server)
+		ownerDone <- result{lease: l, err: err}
+	}()
+	waitForPending(t, p)
+	release()
+
+	// Owner published normally (ownerCanceled==false), paused before checking ctx.Err().
+	pubLease := <-published
+
+	// A new caller C arrives and reuses the published lease via p.leaseByKey.
+	callerLease, err := p.acquire(context.Background(), "test", root, "s", server)
+	if err != nil || callerLease != pubLease {
+		t.Fatalf("new caller failed to reuse published lease: lease=%v err=%v", callerLease, err)
+	}
+
+	// Owner's ctx cancels before owner returns, triggering releasePendingOwner.
+	cancelOwner()
+	close(allowOwnerReturn)
+	ownerRes := <-ownerDone
+	if ownerRes.lease != nil || ownerRes.err == nil {
+		t.Fatalf("canceled owner should return error: lease=%v err=%v", ownerRes.lease, ownerRes.err)
+	}
+
+	pubLease.mu.Lock()
+	released := pubLease.released
+	refs := pubLease.refs
+	pubLease.mu.Unlock()
+	if released || refs != 1 {
+		t.Fatalf("late owner cancel corrupted caller C's lease: released=%v refs=%d", released, refs)
+	}
+	if !pubLease.conn.Alive() {
+		t.Fatal("late owner cancel killed caller C's backend")
+	}
+	p.mu.Lock()
+	indexed := p.leases[pubLease.token]
+	p.mu.Unlock()
+	if indexed != pubLease {
+		t.Fatal("late owner cancel evicted caller C's lease from pool")
+	}
+
+	callerLease.done()
+	if !pubLease.conn.Alive() {
+		t.Fatal("stateful lease died after caller C finished call")
+	}
+	if err := p.Release(pubLease.token); err != nil {
+		t.Fatalf("release caller lease: %v", err)
+	}
+}
+
+func TestCanceledSiblingWaiterDoesNotAbandonAdoptedLease(t *testing.T) {
+	p, server, release := gatedPoolFixture(t)
+	root := leaseRoot(t)
+
+	ownerCtx, cancelOwner := context.WithCancel(context.Background())
+	type result struct {
+		lease *lease
+		err   error
+	}
+	ownerDone := make(chan result, 1)
+	go func() {
+		l, err := p.acquire(ownerCtx, "test", root, "s", server)
+		ownerDone <- result{lease: l, err: err}
+	}()
+	waitForPending(t, p)
+
+	waiter1Done := make(chan result, 1)
+	go func() {
+		l, err := p.acquire(context.Background(), "test", root, "s", server)
+		waiter1Done <- result{lease: l, err: err}
+	}()
+
+	waiter2Ctx, cancelWaiter2 := context.WithCancel(context.Background())
+	waiter2Done := make(chan result, 1)
+	go func() {
+		l, err := p.acquire(waiter2Ctx, "test", root, "s", server)
+		waiter2Done <- result{lease: l, err: err}
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		p.mu.Lock()
+		var waiters int
+		for _, pending := range p.pending {
+			waiters = pending.waiters
+		}
+		p.mu.Unlock()
+		if waiters == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("both waiters did not join pending connect")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	// Cancel waiter2 inside "publishing" (while p.mu is held) so waiter2 enters
+	// the post-publish cancelShared/abandon path concurrently with waiter1 adopting
+	// the lease and owner releasing its initial ref.
+	p.testPendingTransition = func(stage string, _ *lease) {
+		if stage == "publishing" {
+			cancelWaiter2()
+		}
+	}
+
+	cancelOwner()
+	release()
+
+	ownerRes := <-ownerDone
+	if ownerRes.lease != nil || ownerRes.err == nil {
+		t.Fatalf("canceled owner should fail: lease=%v err=%v", ownerRes.lease, ownerRes.err)
+	}
+	w1 := <-waiter1Done
+	if w1.err != nil || w1.lease == nil {
+		t.Fatalf("healthy waiter1 should acquire lease: lease=%v err=%v", w1.lease, w1.err)
+	}
+	w2 := <-waiter2Done
+	if w2.lease != nil || w2.err == nil {
+		t.Fatalf("canceled waiter2 should fail: lease=%v err=%v", w2.lease, w2.err)
+	}
+
+	w1.lease.mu.Lock()
+	released := w1.lease.released
+	w1.lease.mu.Unlock()
+	if released || !w1.lease.conn.Alive() {
+		t.Fatalf("sibling waiter cancel broke adopted lease: released=%v alive=%v", released, w1.lease.conn.Alive())
+	}
+	w1.lease.done()
+	if !w1.lease.conn.Alive() {
+		t.Fatal("adopted stateful lease died after waiter1 finished")
+	}
+	p.mu.Lock()
+	indexed := p.leases[w1.lease.token]
+	p.mu.Unlock()
+	if indexed != w1.lease {
+		t.Fatal("adopted stateful lease was evicted from pool")
+	}
+	if err := p.Release(w1.lease.token); err != nil {
+		t.Fatalf("release adopted lease: %v", err)
+	}
+}

@@ -125,6 +125,7 @@ func (p *Pool) acquire(ctx context.Context, serverID, root, session string, serv
 				usable := !indexed.released && conn != nil && conn.Alive()
 				if usable {
 					indexed.refs++
+					indexed.adopted = true
 					indexed.mu.Unlock()
 					p.mu.Unlock()
 					return indexed, nil
@@ -164,6 +165,7 @@ func (p *Pool) acquire(ctx context.Context, serverID, root, session string, serv
 				usable := !l.released && conn != nil && conn.Alive()
 				if usable {
 					l.refs++
+					l.adopted = true
 					l.mu.Unlock()
 					p.mu.Unlock()
 					return l, nil
@@ -215,16 +217,31 @@ func (p *Pool) acquire(ctx context.Context, serverID, root, session string, serv
 			joined.waiters--
 			joinedErr := joined.err
 			invalidated := joined.invalidated
+			if ctx.Err() == nil && joinedErr == nil && !invalidated && !p.closed && p.serverGeneration[serverID] == generation && joined.lease != nil && p.leases[joined.lease.token] == joined.lease && joined.lease.configHash == server.ConfigHash {
+				claimed := joined.lease
+				claimed.mu.Lock()
+				usable := !claimed.released && claimed.conn != nil && claimed.conn.Alive()
+				if usable {
+					claimed.refs++
+					claimed.adopted = true
+					claimed.mu.Unlock()
+					p.mu.Unlock()
+					return claimed, nil
+				}
+				claimed.mu.Unlock()
+			}
 			cancelShared := ctx.Err() != nil && joined.ownerCanceled && joined.waiters == 0
 			var abandon *lease
 			if cancelShared && joined.ownerReleased && joined.lease != nil && p.leases[joined.lease.token] == joined.lease {
-				abandon = joined.lease
-				p.removeLeaseLocked(abandon.token)
-				abandon.mu.Lock()
-				abandon.released = true
-				abandon.pool = p
-				abandon.mu.Unlock()
-				p.retiring[abandon] = struct{}{}
+				joined.lease.mu.Lock()
+				if !joined.lease.adopted && joined.lease.refs == 0 && !joined.lease.released {
+					abandon = joined.lease
+					p.removeLeaseLocked(abandon.token)
+					abandon.released = true
+					abandon.pool = p
+					p.retiring[abandon] = struct{}{}
+				}
+				joined.lease.mu.Unlock()
 			}
 			p.mu.Unlock()
 			if cancelShared && joined.cancel != nil {
@@ -329,6 +346,9 @@ func (p *Pool) acquire(ctx context.Context, serverID, root, session string, serv
 				}
 				return
 			}
+			if p.testPendingTransition != nil {
+				p.testPendingTransition("published", pending.lease)
+			}
 			if ownerCanceled {
 				p.releasePendingOwner(pending)
 				return
@@ -411,6 +431,7 @@ func (p *Pool) getLease(token, serverID, root, session string) (*lease, error) {
 		return nil, ErrLease
 	}
 	l.refs++
+	l.adopted = true
 	return l, nil
 }
 

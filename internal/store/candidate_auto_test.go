@@ -87,11 +87,15 @@ func TestTieredAdmissionAutoAdmitsOnlyVerifiedDurableHighConfidence(t *testing.T
 	}
 
 	// Verified + durable + high confidence: admitted without review.
-	if r := commit("Verified durable tiered decision", 0.9, CandidateCategoryDecision, []CandidateEvidenceRef{ref}, ""); r.Promoted != 1 || r.Review != 0 {
-		t.Fatalf("tiered admission did not promote: %+v", r)
+	if r := commit("Verified durable tiered outcome", 0.9, CandidateCategoryVerifiedOutcome, []CandidateEvidenceRef{ref}, ""); r.Promoted != 1 || r.Review != 0 {
+		t.Fatalf("tiered admission did not promote verified_outcome: %+v", r)
+	}
+	// Decisions never auto-admit in tiered mode, even with verified evidence.
+	if r := commit("Verified durable tiered decision", 0.95, CandidateCategoryDecision, []CandidateEvidenceRef{ref}, ""); r.Promoted != 0 || r.Review != 1 {
+		t.Fatalf("decision auto-admitted in tiered mode: %+v", r)
 	}
 	// Low confidence: stays in review.
-	if r := commit("Low confidence tiered proposal", 0.5, CandidateCategoryDecision, []CandidateEvidenceRef{ref}, ""); r.Promoted != 0 || r.Review != 1 {
+	if r := commit("Low confidence tiered proposal", 0.5, CandidateCategoryVerifiedOutcome, []CandidateEvidenceRef{ref}, ""); r.Promoted != 0 || r.Review != 1 {
 		t.Fatalf("low confidence admitted: %+v", r)
 	}
 	// Ephemeral category: stays in review.
@@ -99,11 +103,11 @@ func TestTieredAdmissionAutoAdmitsOnlyVerifiedDurableHighConfidence(t *testing.T
 		t.Fatalf("ephemeral category admitted: %+v", r)
 	}
 	// Topic-key updates are merges, not silent admissions.
-	if r := commit("Topic update proposal", 0.9, CandidateCategoryDecision, []CandidateEvidenceRef{ref}, "topic-key"); r.Promoted != 0 || r.Review != 1 {
+	if r := commit("Topic update proposal", 0.9, CandidateCategoryVerifiedOutcome, []CandidateEvidenceRef{ref}, "topic-key"); r.Promoted != 0 || r.Review != 1 {
 		t.Fatalf("topic update admitted automatically: %+v", r)
 	}
-	// Unverifiable evidence: stays in review even at high confidence.
-	if r := commit("Unverified evidence proposal", 0.9, CandidateCategoryDecision, []CandidateEvidenceRef{{Kind: EvidenceKindTest, Ref: "no-receipt", Digest: strings.Repeat("a", 64)}}, ""); r.Promoted != 0 || r.Review != 1 {
+	// Unverifiable evidence on non-outcome categories stays in review even at high confidence.
+	if r := commit("Unverified evidence proposal", 0.9, CandidateCategoryProcedure, []CandidateEvidenceRef{{Kind: EvidenceKindTest, Ref: "no-receipt", Digest: strings.Repeat("a", 64)}}, ""); r.Promoted != 0 || r.Review != 1 {
 		t.Fatalf("unverified evidence admitted: %+v", r)
 	}
 }

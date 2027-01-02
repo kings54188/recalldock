@@ -337,7 +337,7 @@ func sqliteFileURI(path, rawQuery string) string {
 }
 
 func (s *Store) isCurrentWriteReady(deadline time.Time) (bool, error) {
-	if !s.hasWriterColumn || !s.hasDeterministicSnapshotsTable {
+	if !s.hasWriterColumn || !s.hasDeterministicSnapshotTable() {
 		return false, nil
 	}
 	var ready bool
@@ -395,7 +395,7 @@ func (s *Store) verify() error {
 	if err := s.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='deterministic_snapshots'").Scan(&snapTables); err != nil {
 		return err
 	}
-	s.hasDeterministicSnapshotsTable = snapTables != 0
+	s.setHasDeterministicSnapshotTable(snapTables != 0)
 	return nil
 }
 

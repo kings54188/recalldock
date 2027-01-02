@@ -25,6 +25,16 @@ type ReadBudgetState struct {
 	Duplicate bool   `json:"duplicate,omitempty"`
 }
 
+// Expired reports whether this budget activation is past its 24h validity
+// window (or has an unparseable timestamp).
+func (state ReadBudgetState) Expired(now time.Time) bool {
+	if state.ID == "" {
+		return true
+	}
+	expires, err := time.Parse("2006-01-02 15:04:05", state.ExpiresAt)
+	return err != nil || !expires.After(now.UTC())
+}
+
 func EstimateReadTokens(text string) int { return estimateSearchTokens(text) }
 
 // CreateReadBudget is a host/operator operation, never a model tool argument.

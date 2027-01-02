@@ -47,7 +47,7 @@ func TestAutomaticAdmissionDoesNotPromoteUnavailableDuplicate(t *testing.T) {
 					if err := s.SetCandidateAdmissionMode(mode); err != nil {
 						t.Fatal(err)
 					}
-					r, err := s.CommitMemoryCandidates(CommitMemoryCandidatesParams{SessionID: "candidate-session", Project: "candidate-project", Candidates: []MemoryCandidateInput{{Category: CandidateCategoryDecision, Statement: statement, Confidence: 0.95, EvidenceRefs: []CandidateEvidenceRef{{Kind: EvidenceKindObservation, Ref: source.SyncID, Digest: snapshot.SnapshotSHA256}}}}})
+					r, err := s.CommitMemoryCandidates(CommitMemoryCandidatesParams{SessionID: "candidate-session", Project: "candidate-project", Candidates: []MemoryCandidateInput{{Category: CandidateCategoryProcedure, Statement: statement, Confidence: 0.95, EvidenceRefs: []CandidateEvidenceRef{{Kind: EvidenceKindObservation, Ref: source.SyncID, Digest: snapshot.SnapshotSHA256}}}}})
 					if err != nil {
 						t.Fatal(err)
 					}

@@ -1864,3 +1864,61 @@ func TestRelationSync_BackwardsCompat_LegacyClient(t *testing.T) {
 		t.Error("G.5: expected 'observation' entity in stored mutations")
 	}
 }
+
+func TestMutationPushNormalizesProjectForPauseGateAndPullVisibility(t *testing.T) {
+	ms := newFakeMutationStore()
+	srv := newMutationTestServer(ms, "secret", []string{"myproject"})
+
+	// 1. Pause canonical lowercase "myproject" and push mixed-case "MyProject":
+	// must NOT bypass pause gate.
+	ms.syncEnabledMap["myproject"] = false
+	pausedBody := marshalPushRequest(t, []MutationEntry{
+		{Project: "MyProject", Entity: "observation", EntityKey: "obs-paused", Op: "upsert", Payload: json.RawMessage(`{"sync_id":"obs-paused","title":"paused"}`)},
+	})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/sync/mutations/push", pausedBody)
+	req.Header.Set("Authorization", "Bearer secret")
+	req.Header.Set("Content-Type", "application/json")
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 sync-paused for mixed-case project when canonical project is paused, got %d body=%q", rec.Code, rec.Body.String())
+	}
+	if len(ms.mutations) != 0 {
+		t.Fatalf("expected zero stored mutations while paused, got %d", len(ms.mutations))
+	}
+
+	// 2. Unpause "myproject" and push mixed-case "MyProject": must be stored under
+	// normalized "myproject" and returned by pull for enrolled "myproject".
+	delete(ms.syncEnabledMap, "myproject")
+	activeBody := marshalPushRequest(t, []MutationEntry{
+		{Project: "  MyProject  ", Entity: "observation", EntityKey: "obs-active", Op: "upsert", Payload: json.RawMessage(`{"sync_id":"obs-active","title":"active"}`)},
+	})
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/sync/mutations/push", activeBody)
+	req.Header.Set("Authorization", "Bearer secret")
+	req.Header.Set("Content-Type", "application/json")
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 after unpause, got %d body=%q", rec.Code, rec.Body.String())
+	}
+	if len(ms.mutations) != 1 || ms.mutations[0].Project != "myproject" {
+		t.Fatalf("expected stored mutation project normalized to %q, got %+v", "myproject", ms.mutations)
+	}
+
+	pullRec := httptest.NewRecorder()
+	pullReq := httptest.NewRequest(http.MethodGet, "/sync/mutations/pull?since_seq=0&limit=10", nil)
+	pullReq.Header.Set("Authorization", "Bearer secret")
+	srv.Handler().ServeHTTP(pullRec, pullReq)
+	if pullRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on pull, got %d body=%q", pullRec.Code, pullRec.Body.String())
+	}
+	var pullResp struct {
+		Mutations []StoredMutation `json:"mutations"`
+	}
+	if err := json.Unmarshal(pullRec.Body.Bytes(), &pullResp); err != nil {
+		t.Fatalf("decode pull response: %v", err)
+	}
+	if len(pullResp.Mutations) != 1 || pullResp.Mutations[0].EntityKey != "obs-active" || pullResp.Mutations[0].Project != "myproject" {
+		t.Fatalf("expected pushed mixed-case mutation to be pullable under normalized project, got %+v", pullResp.Mutations)
+	}
+}

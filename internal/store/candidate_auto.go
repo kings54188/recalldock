@@ -156,7 +156,7 @@ func (s *Store) autoAdmitCandidates(result *CommitMemoryCandidatesResult) {
 
 func durableTierCategory(category string) bool {
 	switch category {
-	case CandidateCategoryDecision, CandidateCategoryProcedure,
+	case CandidateCategoryProcedure,
 		CandidateCategoryProjectConstraint, CandidateCategoryFailureAvoidance,
 		CandidateCategoryVerifiedOutcome:
 		return true

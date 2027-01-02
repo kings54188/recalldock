@@ -30,7 +30,7 @@ func TestTieredAdmissionPersistsEvidenceAndRollsBackOnDependencyFailure(t *testi
 					t.Fatal(err)
 				}
 			}
-			result, err := s.CommitMemoryCandidates(CommitMemoryCandidatesParams{SessionID: "candidate-session", Project: "candidate-project", Candidates: []MemoryCandidateInput{{Category: CandidateCategoryDecision, Statement: "Use the verified source when validating recovery", Confidence: 0.9, EvidenceRefs: []CandidateEvidenceRef{{Kind: EvidenceKindObservation, Ref: source.SyncID, Digest: snapshot.SnapshotSHA256}}}}})
+			result, err := s.CommitMemoryCandidates(CommitMemoryCandidatesParams{SessionID: "candidate-session", Project: "candidate-project", Candidates: []MemoryCandidateInput{{Category: CandidateCategoryVerifiedOutcome, Statement: "Use the verified source when validating recovery", Confidence: 0.9, EvidenceRefs: []CandidateEvidenceRef{{Kind: EvidenceKindObservation, Ref: source.SyncID, Digest: snapshot.SnapshotSHA256}}}}})
 			if err != nil {
 				t.Fatal(err)
 			}

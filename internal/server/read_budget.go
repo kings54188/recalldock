@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"recalldock.local/recalldock/internal/store"
 )
@@ -65,7 +66,8 @@ func (s *Server) readBudgetFor(project string) (store.ReadBudgetState, error) {
 	}
 	s.readMu.Lock()
 	defer s.readMu.Unlock()
-	if state, ok := s.readBudgets[project]; ok {
+	now := time.Now().UTC()
+	if state, ok := s.readBudgets[project]; ok && !state.Expired(now) {
 		return state, nil
 	}
 	state, err := s.store.CreateReadBudget(project, 0)

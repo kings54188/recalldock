@@ -90,15 +90,18 @@ func (s *CloudServer) handleMutationPush(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// BR2-1: Reject any entry with an empty project before auth/pause checks.
-	// An empty project is always invalid: it bypasses per-project auth and would
-	// be inserted into cloud_mutations with a blank project column.
-	for _, entry := range req.Entries {
-		if strings.TrimSpace(entry.Project) == "" {
+	// BR2-1: Reject any entry with an empty project before auth/pause checks,
+	// and canonicalize every entry.Project via store.NormalizeProject so auth,
+	// pause gates, audit entries, storage, and pull enrollment filters agree.
+	for i := range req.Entries {
+		normalized, _ := store.NormalizeProject(strings.TrimSpace(req.Entries[i].Project))
+		normalized = strings.TrimSpace(normalized)
+		if normalized == "" {
 			writeActionableError(w, http.StatusBadRequest, "invalid_request", "empty_project",
 				"mutation entries must specify a project")
 			return
 		}
+		req.Entries[i].Project = normalized
 	}
 
 	// N4: Assert MutationStore once here; use ms throughout (pause gate + InsertMutationBatch).

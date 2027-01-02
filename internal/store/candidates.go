@@ -550,27 +550,174 @@ func scanMemoryCandidate(row scannable) (*MemoryCandidate, error) {
 	return &candidate, nil
 }
 
+func IsKnownCandidateCategory(category string) bool {
+	_, ok := knownCandidateCategories[strings.ToLower(strings.TrimSpace(category))]
+	return ok
+}
+
+func candidatePreview(statement string, maxRunes int) string {
+	statement = strings.Join(strings.Fields(statement), " ")
+	if maxRunes <= 3 || utf8.RuneCountInString(statement) <= maxRunes {
+		return statement
+	}
+	runes := []rune(statement)
+	return string(runes[:maxRunes-3]) + "..."
+}
+
 type CandidateReviewStats struct {
 	PendingTotal    int
 	DueWithin24h    int
 	OverdueTotal    int
+	ExpiredTotal    int
 	OldestReviewDue string
 }
 
 func (s *Store) CandidateReviewStats(project string, now time.Time) (CandidateReviewStats, error) {
+	return s.candidateReviewStats(project, "", now)
+}
+
+func (s *Store) candidateReviewStats(project, category string, now time.Time) (CandidateReviewStats, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
 	project = s.canonicalProjectOrRaw(project)
-	query := `SELECT count(*),
-		ifnull(sum(CASE WHEN datetime(expires_at)>datetime(?) AND datetime(expires_at)<datetime(?) THEN 1 ELSE 0 END),0),
-		ifnull(sum(CASE WHEN datetime(expires_at)<=datetime(?) THEN 1 ELSE 0 END),0),
-		ifnull(min(expires_at),'') FROM memory_candidates WHERE status=?`
-	args := []any{candidateTime(now), candidateTime(now.Add(24 * time.Hour)), candidateTime(now), CandidateStatusReview}
+	category = strings.ToLower(strings.TrimSpace(category))
+	query := `SELECT
+		ifnull(sum(CASE WHEN status=? THEN 1 ELSE 0 END),0),
+		ifnull(sum(CASE WHEN status=? AND datetime(expires_at)>datetime(?) AND datetime(expires_at)<datetime(?) THEN 1 ELSE 0 END),0),
+		ifnull(sum(CASE WHEN status=? AND datetime(expires_at)<=datetime(?) THEN 1 ELSE 0 END),0),
+		ifnull(sum(CASE WHEN status=? THEN 1 ELSE 0 END),0),
+		ifnull(min(CASE WHEN status=? THEN expires_at END),'')
+		FROM memory_candidates WHERE status IN (?,?)`
+	args := []any{
+		CandidateStatusReview,
+		CandidateStatusReview, candidateTime(now), candidateTime(now.Add(24 * time.Hour)),
+		CandidateStatusReview, candidateTime(now),
+		CandidateStatusExpired,
+		CandidateStatusReview,
+		CandidateStatusReview, CandidateStatusExpired,
+	}
 	if project != "" {
 		query += " AND project=?"
 		args = append(args, project)
 	}
+	if category != "" {
+		query += " AND category=?"
+		args = append(args, category)
+	}
 	var stats CandidateReviewStats
-	err := s.db.QueryRow(query, args...).Scan(&stats.PendingTotal, &stats.DueWithin24h, &stats.OverdueTotal, &stats.OldestReviewDue)
+	err := s.db.QueryRow(query, args...).Scan(&stats.PendingTotal, &stats.DueWithin24h, &stats.OverdueTotal, &stats.ExpiredTotal, &stats.OldestReviewDue)
 	return stats, err
+}
+
+type PendingCandidateItem struct {
+	ID             string `json:"id"`
+	Project        string `json:"project"`
+	Category       string `json:"category"`
+	Title          string `json:"title"`
+	Preview        string `json:"preview"`
+	ExpiresAt      string `json:"expires_at"`
+	Overdue        bool   `json:"overdue"`
+	SessionOrigin  string `json:"session_origin,omitempty"`
+	SnapshotSHA256 string `json:"snapshot_sha256"`
+}
+
+type PendingCandidateSummary struct {
+	AdmissionMode string                 `json:"admission_mode"`
+	Project       string                 `json:"project,omitempty"`
+	Category      string                 `json:"category,omitempty"`
+	PendingTotal  int                    `json:"pending_total"`
+	DueWithin24h  int                    `json:"due_within_24h"`
+	OverdueTotal  int                    `json:"overdue_total"`
+	ExpiredTotal  int                    `json:"expired_total"`
+	Items         []PendingCandidateItem `json:"items"`
+}
+
+func (s *Store) PendingCandidateSummary(project, category string, limit int, now time.Time) (PendingCandidateSummary, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	project = s.canonicalProjectOrRaw(project)
+	category = strings.ToLower(strings.TrimSpace(category))
+	if category != "" && !IsKnownCandidateCategory(category) {
+		return PendingCandidateSummary{}, fmt.Errorf("unknown candidate category %q", category)
+	}
+	if limit <= 0 {
+		limit = 50
+	} else if limit > 200 {
+		limit = 200
+	}
+	stats, err := s.candidateReviewStats(project, category, now)
+	if err != nil {
+		return PendingCandidateSummary{}, err
+	}
+	query := `
+		SELECT c.sync_id, c.session_id, c.project, c.category, c.statement, c.evidence_refs, c.confidence,
+		       ifnull(c.memory_path, ''), ifnull(c.proposed_topic_key, ''), c.status,
+		       ifnull(c.rejection_reason, ''), ifnull(c.promoted_observation_sync_id, ''),
+		       c.created_at, c.expires_at, c.updated_at, ifnull(s.origin, 'unknown')
+		FROM memory_candidates c
+		LEFT JOIN sessions s ON s.id = c.session_id
+		WHERE c.status = ?`
+	args := []any{CandidateStatusReview}
+	if project != "" {
+		query += ` AND c.project = ?`
+		args = append(args, project)
+	}
+	if category != "" {
+		query += ` AND c.category = ?`
+		args = append(args, category)
+	}
+	query += ` ORDER BY datetime(c.expires_at) ASC, datetime(c.created_at) ASC, c.sync_id ASC LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.queryItHook(s.db, query, args...)
+	if err != nil {
+		return PendingCandidateSummary{}, err
+	}
+	defer rows.Close()
+	items := make([]PendingCandidateItem, 0)
+	for rows.Next() {
+		c, err := scanMemoryCandidate(rows)
+		if err != nil {
+			return PendingCandidateSummary{}, err
+		}
+		digest, err := MemoryCandidateDigest(c)
+		if err != nil {
+			return PendingCandidateSummary{}, err
+		}
+		overdue := false
+		if exp, parseErr := time.Parse("2006-01-02 15:04:05", c.ExpiresAt); parseErr == nil {
+			overdue = !exp.After(now)
+		}
+		items = append(items, PendingCandidateItem{
+			ID:             c.SyncID,
+			Project:        c.Project,
+			Category:       c.Category,
+			Title:          candidateTitle(c.Statement),
+			Preview:        candidatePreview(c.Statement, 200),
+			ExpiresAt:      c.ExpiresAt,
+			Overdue:        overdue,
+			SessionOrigin:  c.SessionOrigin,
+			SnapshotSHA256: digest,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return PendingCandidateSummary{}, err
+	}
+	return PendingCandidateSummary{
+		AdmissionMode: s.CandidateAdmissionMode(),
+		Project:       project,
+		Category:      category,
+		PendingTotal:  stats.PendingTotal,
+		DueWithin24h:  stats.DueWithin24h,
+		OverdueTotal:  stats.OverdueTotal,
+		ExpiredTotal:  stats.ExpiredTotal,
+		Items:         items,
+	}, nil
 }
 
 func (s *Store) ListMemoryCandidates(project, status string, limit int) ([]MemoryCandidate, error) {

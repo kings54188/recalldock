@@ -2,6 +2,7 @@ package diagnostic
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -47,16 +48,16 @@ func (c CandidateInboxCheck) Run(ctx context.Context, scope Scope) (CheckResult,
 	}
 	evidence := map[string]any{
 		"pending_total": stats.PendingTotal, "due_within_24h": stats.DueWithin24h, "overdue_total": stats.OverdueTotal,
-		"oldest_review_due": stats.OldestReviewDue, "due": due, "due_sample_limit": 200, "admission_mode": scope.Store.CandidateAdmissionMode(),
+		"expired_total": stats.ExpiredTotal, "oldest_review_due": stats.OldestReviewDue, "due": due, "due_sample_limit": 200, "admission_mode": scope.Store.CandidateAdmissionMode(),
 	}
 	findings := make([]Finding, 0, 1)
-	if stats.DueWithin24h+stats.OverdueTotal > 0 {
+	if stats.DueWithin24h+stats.OverdueTotal+stats.ExpiredTotal > 0 {
 		findings = append(findings, Finding{
 			CheckID: c.Code(), Severity: SeverityWarning, ReasonCode: "candidate_review_due",
-			Message:              "Candidate reviews are due; their content is retained without automatic archival.",
+			Message:              fmt.Sprintf("Candidate inbox: %d pending (%d overdue, %d due within 24h), %d expired; proposal bodies are retained.", stats.PendingTotal, stats.OverdueTotal, stats.DueWithin24h, stats.ExpiredTotal),
 			Why:                  "The due date is a review SLA, not a deletion deadline. Silence this warning explicitly only if deferred review is intentional.",
 			Evidence:             mustJSON(evidence),
-			SafeNextStep:         "Review `recalldock candidates list --all` or run the configured `candidates sweep`; defer notifications with `doctor --silence-warning candidate_inbox` without changing candidates.",
+			SafeNextStep:         "Review `recalldock candidates pending --all` or `recalldock candidates list --all` (use `--status expired` for expired entries) or run `candidates sweep`; defer notifications with `doctor --silence-warning candidate_inbox` without changing candidates.",
 			RequiresConfirmation: false,
 		})
 	}

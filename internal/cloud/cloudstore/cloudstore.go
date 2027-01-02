@@ -26,6 +26,7 @@ type CloudStore struct {
 	dashboardReadModelMu   sync.RWMutex
 	dashboardReadModel     dashboardReadModel
 	dashboardReadModelOK   bool
+	dashboardReadModelGen  uint64
 	dashboardReadModelLoad func() (dashboardReadModel, error)
 }
 
@@ -296,6 +297,7 @@ func (cs *CloudStore) invalidateDashboardReadModel() {
 	defer cs.dashboardReadModelMu.Unlock()
 	cs.dashboardReadModel = dashboardReadModel{}
 	cs.dashboardReadModelOK = false
+	cs.dashboardReadModelGen++
 }
 
 func (cs *CloudStore) KnownSessionIDs(ctx context.Context, project string) (map[string]struct{}, error) {
@@ -356,18 +358,56 @@ func (cs *CloudStore) indexChunkSessionsWith(ctx context.Context, execer chunkSe
 
 func materializedChunkMutations(project string, chunk engramsync.ChunkData) ([]MutationEntry, error) {
 	project = strings.TrimSpace(project)
-	entries := make([]MutationEntry, 0, len(chunk.Sessions)+len(chunk.Observations)+len(chunk.Prompts))
+
+	explicit := make([]MutationEntry, 0, len(chunk.Mutations))
+	explicitKeys := make(map[string]struct{}, len(chunk.Mutations))
+	for i, mutation := range chunk.Mutations {
+		entity := strings.TrimSpace(mutation.Entity)
+		entityKey := strings.TrimSpace(mutation.EntityKey)
+		op := strings.TrimSpace(mutation.Op)
+		if entity == "" {
+			return nil, fmt.Errorf("cloudstore: materialize chunk: mutations[%d].entity is required", i)
+		}
+		if entityKey == "" {
+			return nil, fmt.Errorf("cloudstore: materialize chunk: mutations[%d].entity_key is required", i)
+		}
+		if op == "" {
+			return nil, fmt.Errorf("cloudstore: materialize chunk: mutations[%d].op is required", i)
+		}
+		rawPayload, err := normalizeMaterializedMutationPayload(mutation.Payload)
+		if err != nil {
+			return nil, fmt.Errorf("cloudstore: materialize chunk: mutations[%d].payload: %w", i, err)
+		}
+		explicitKeys[entity+":"+entityKey] = struct{}{}
+		explicit = append(explicit, MutationEntry{
+			Project:   project,
+			Entity:    entity,
+			EntityKey: entityKey,
+			Op:        op,
+			Payload:   rawPayload,
+		})
+	}
+
+	synthesized := make([]MutationEntry, 0, len(chunk.Sessions)+len(chunk.Observations)+len(chunk.Prompts))
 
 	for i, session := range chunk.Sessions {
 		entityKey := strings.TrimSpace(session.ID)
 		if entityKey == "" {
 			return nil, fmt.Errorf("cloudstore: materialize chunk: sessions[%d].id is required", i)
 		}
+		if _, exists := explicitKeys[store.SyncEntitySession+":"+entityKey]; exists {
+			continue
+		}
+		if len(explicit) > 0 {
+			if sessionProj := strings.TrimSpace(session.Project); sessionProj != "" && sessionProj != project {
+				continue
+			}
+		}
 		payload, err := json.Marshal(session)
 		if err != nil {
 			return nil, fmt.Errorf("cloudstore: materialize chunk session %q: %w", entityKey, err)
 		}
-		entries = append(entries, MutationEntry{Project: project, Entity: store.SyncEntitySession, EntityKey: entityKey, Op: store.SyncOpUpsert, Payload: payload})
+		synthesized = append(synthesized, MutationEntry{Project: project, Entity: store.SyncEntitySession, EntityKey: entityKey, Op: store.SyncOpUpsert, Payload: payload})
 	}
 
 	for i, observation := range chunk.Observations {
@@ -375,11 +415,18 @@ func materializedChunkMutations(project string, chunk engramsync.ChunkData) ([]M
 		if entityKey == "" {
 			return nil, fmt.Errorf("cloudstore: materialize chunk: observations[%d].sync_id is required", i)
 		}
+		if _, exists := explicitKeys[store.SyncEntityObservation+":"+entityKey]; exists {
+			continue
+		}
 		payload, err := json.Marshal(observation)
 		if err != nil {
 			return nil, fmt.Errorf("cloudstore: materialize chunk observation %q: %w", entityKey, err)
 		}
-		entries = append(entries, MutationEntry{Project: project, Entity: store.SyncEntityObservation, EntityKey: entityKey, Op: store.SyncOpUpsert, Payload: payload})
+		op := store.SyncOpUpsert
+		if observation.DeletedAt != nil {
+			op = store.SyncOpDelete
+		}
+		synthesized = append(synthesized, MutationEntry{Project: project, Entity: store.SyncEntityObservation, EntityKey: entityKey, Op: op, Payload: payload})
 	}
 
 	for i, prompt := range chunk.Prompts {
@@ -387,14 +434,80 @@ func materializedChunkMutations(project string, chunk engramsync.ChunkData) ([]M
 		if entityKey == "" {
 			return nil, fmt.Errorf("cloudstore: materialize chunk: prompts[%d].sync_id is required", i)
 		}
+		if _, exists := explicitKeys[store.SyncEntityPrompt+":"+entityKey]; exists {
+			continue
+		}
 		payload, err := json.Marshal(prompt)
 		if err != nil {
 			return nil, fmt.Errorf("cloudstore: materialize chunk prompt %q: %w", entityKey, err)
 		}
-		entries = append(entries, MutationEntry{Project: project, Entity: store.SyncEntityPrompt, EntityKey: entityKey, Op: store.SyncOpUpsert, Payload: payload})
+		synthesized = append(synthesized, MutationEntry{Project: project, Entity: store.SyncEntityPrompt, EntityKey: entityKey, Op: store.SyncOpUpsert, Payload: payload})
 	}
 
-	return entries, nil
+	entries := make([]MutationEntry, 0, len(synthesized)+len(explicit))
+	entries = append(entries, synthesized...)
+	entries = append(entries, explicit...)
+	return orderMaterializedMutations(entries), nil
+}
+
+func normalizeMaterializedMutationPayload(raw string) (json.RawMessage, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return json.RawMessage("{}"), nil
+	}
+	if trimmed[0] == '"' {
+		var unwrapped string
+		if err := json.Unmarshal([]byte(trimmed), &unwrapped); err != nil {
+			return nil, fmt.Errorf("decode wrapped json: %w", err)
+		}
+		trimmed = strings.TrimSpace(unwrapped)
+		if trimmed == "" {
+			return json.RawMessage("{}"), nil
+		}
+	}
+	if !json.Valid([]byte(trimmed)) {
+		return nil, fmt.Errorf("invalid json payload")
+	}
+	return json.RawMessage(trimmed), nil
+}
+
+func orderMaterializedMutations(entries []MutationEntry) []MutationEntry {
+	if len(entries) <= 1 {
+		return entries
+	}
+	var counts [6]int
+	bucketOf := func(m MutationEntry) int {
+		switch {
+		case m.Entity == store.SyncEntitySession && m.Op == store.SyncOpUpsert:
+			return 0
+		case m.Entity == store.SyncEntitySession && m.Op == store.SyncOpDelete:
+			return 5
+		case m.Op == store.SyncOpDelete:
+			return 4
+		case m.Entity == store.SyncEntityObservation || m.Entity == store.SyncEntityPrompt:
+			return 1
+		case m.Entity == store.SyncEntityRelation || m.Entity == store.SyncEntityDependency || m.Entity == store.SyncEntityResourceDependency:
+			return 2
+		default:
+			return 3
+		}
+	}
+	for _, entry := range entries {
+		counts[bucketOf(entry)]++
+	}
+	var offsets [6]int
+	pos := 0
+	for i := range counts {
+		offsets[i] = pos
+		pos += counts[i]
+	}
+	ordered := make([]MutationEntry, len(entries))
+	for _, entry := range entries {
+		b := bucketOf(entry)
+		ordered[offsets[b]] = entry
+		offsets[b]++
+	}
+	return ordered
 }
 
 func insertMaterializedMutations(ctx context.Context, tx *sql.Tx, entries []MutationEntry) error {
@@ -786,7 +899,16 @@ func (cs *CloudStore) InsertMutationBatch(ctx context.Context, batch []MutationE
 	if len(batch) == 0 {
 		return []int64{}, nil
 	}
-	chunks, err := materializedMutationBatchChunks(batch)
+	normalizedBatch := make([]MutationEntry, len(batch))
+	for i, entry := range batch {
+		if normalized, _ := store.NormalizeProject(strings.TrimSpace(entry.Project)); normalized != "" {
+			entry.Project = normalized
+		} else {
+			entry.Project = strings.TrimSpace(entry.Project)
+		}
+		normalizedBatch[i] = entry
+	}
+	chunks, err := materializedMutationBatchChunks(normalizedBatch)
 	if err != nil {
 		return nil, err
 	}
@@ -802,8 +924,8 @@ func (cs *CloudStore) InsertMutationBatch(ctx context.Context, batch []MutationE
 		}
 	}()
 
-	seqs := make([]int64, 0, len(batch))
-	for _, entry := range batch {
+	seqs := make([]int64, 0, len(normalizedBatch))
+	for _, entry := range normalizedBatch {
 		project := strings.TrimSpace(entry.Project)
 		entity := strings.TrimSpace(entry.Entity)
 		entityKey := strings.TrimSpace(entry.EntityKey)

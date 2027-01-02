@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -379,5 +380,160 @@ func TestScanProject_Semantic_BuildPromptNilError(t *testing.T) {
 	})
 	if !errors.Is(err, ErrSemanticPromptBuilderRequired) {
 		t.Errorf("expected ErrSemanticPromptBuilderRequired; got %v", err)
+	}
+}
+
+type countingVerdictRunner struct {
+	verdict SemanticVerdict
+	calls   atomic.Int64
+}
+
+func (r *countingVerdictRunner) Compare(_ context.Context, _ string) (SemanticVerdict, error) {
+	r.calls.Add(1)
+	return r.verdict, nil
+}
+
+func TestScanProject_Semantic_DryRunDoesNotWriteAndWorksReadOnly(t *testing.T) {
+	dir := t.TempDir()
+	cfg, err := DefaultConfig()
+	if err != nil {
+		t.Fatalf("DefaultConfig: %v", err)
+	}
+	cfg.DataDir = dir
+
+	s, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New rw store: %v", err)
+	}
+	_, syncA, _, syncB := seedSimilarPair(t, s, "sem-dryrun")
+
+	runner := &countingVerdictRunner{
+		verdict: SemanticVerdict{
+			Relation:   RelationConflictsWith,
+			Confidence: 0.92,
+			Reasoning:  "conflicting auth decisions",
+			Model:      "test-model",
+		},
+	}
+
+	// 1. Dry-run on RW store must NOT insert into memory_relations or enqueue sync mutations.
+	result, err := s.ScanProject(ScanOptions{
+		Project:        "sem-dryrun",
+		Apply:          false,
+		Semantic:       true,
+		Concurrency:    2,
+		TimeoutPerCall: 5 * time.Second,
+		MaxSemantic:    10,
+		Runner:         runner,
+		BuildPrompt:    identityPromptBuilder,
+	})
+	if err != nil {
+		t.Fatalf("ScanProject dry-run (rw): %v", err)
+	}
+	if !result.DryRun {
+		t.Fatalf("expected DryRun=true, got false")
+	}
+	if result.SemanticErrors != 0 {
+		t.Fatalf("expected SemanticErrors=0, got %d", result.SemanticErrors)
+	}
+	if result.SemanticJudged != 1 || result.WouldInsert != 1 {
+		t.Fatalf("expected SemanticJudged=1 and WouldInsert=1, got %+v", result)
+	}
+	if runner.calls.Load() != 1 {
+		t.Fatalf("expected symmetric pair deduplicated to 1 Compare call, got %d", runner.calls.Load())
+	}
+
+	var relCount int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM memory_relations WHERE (source_id=? AND target_id=?) OR (source_id=? AND target_id=?)`, syncA, syncB, syncB, syncA).Scan(&relCount); err != nil {
+		t.Fatalf("count memory_relations: %v", err)
+	}
+	if relCount != 0 {
+		t.Fatalf("dry-run must not write memory_relations; got %d rows", relCount)
+	}
+	s.Close()
+
+	// 2. Dry-run on ReadOnly store (matching CLI `recalldock conflicts scan --semantic`)
+	// must succeed with zero readonly-database errors.
+	roCfg, err := DefaultConfig()
+	if err != nil {
+		t.Fatalf("DefaultConfig (ro): %v", err)
+	}
+	roCfg.DataDir = dir
+	roCfg.ReadOnly = true
+	roStore, err := New(roCfg)
+	if err != nil {
+		t.Fatalf("New ro store: %v", err)
+	}
+	defer roStore.Close()
+
+	runner.calls.Store(0)
+	roResult, err := roStore.ScanProject(ScanOptions{
+		Project:        "sem-dryrun",
+		Apply:          false,
+		Semantic:       true,
+		Concurrency:    1,
+		TimeoutPerCall: 5 * time.Second,
+		MaxSemantic:    10,
+		Runner:         runner,
+		BuildPrompt:    identityPromptBuilder,
+	})
+	if err != nil {
+		t.Fatalf("ScanProject dry-run (ro): %v", err)
+	}
+	if roResult.SemanticErrors != 0 || roResult.SemanticJudged != 1 || roResult.WouldInsert != 1 {
+		t.Fatalf("unexpected read-only dry-run result: %+v", roResult)
+	}
+}
+
+func TestScanProject_Semantic_SkipsAlreadyJudgedRelations(t *testing.T) {
+	s := newTestStore(t)
+	_, syncA, _, syncB := seedSimilarPair(t, s, "sem-judged")
+
+	// Seed an existing human-adjudicated relation between A and B.
+	relID := newSyncID("rel")
+	if _, err := s.db.Exec(`
+		INSERT INTO memory_relations
+			(sync_id, source_id, target_id, relation, judgment_status, reason, marked_by_actor, marked_by_kind, created_at, updated_at)
+		VALUES (?, ?, ?, 'conflicts_with', 'judged', 'human verdict', 'operator', 'human', datetime('now'), datetime('now'))
+	`, relID, syncA, syncB); err != nil {
+		t.Fatalf("seed judged relation: %v", err)
+	}
+
+	runner := &countingVerdictRunner{
+		verdict: SemanticVerdict{
+			Relation:   RelationCompatible,
+			Confidence: 0.99,
+			Reasoning:  "should never overwrite",
+			Model:      "test-model",
+		},
+	}
+
+	result, err := s.ScanProject(ScanOptions{
+		Project:        "sem-judged",
+		Apply:          true,
+		Semantic:       true,
+		Concurrency:    1,
+		TimeoutPerCall: 5 * time.Second,
+		MaxSemantic:    10,
+		Runner:         runner,
+		BuildPrompt:    identityPromptBuilder,
+	})
+	if err != nil {
+		t.Fatalf("ScanProject: %v", err)
+	}
+	if runner.calls.Load() != 0 {
+		t.Fatalf("expected 0 runner calls for already-judged pair, got %d", runner.calls.Load())
+	}
+	if result.AlreadyRelated == 0 {
+		t.Fatalf("expected AlreadyRelated > 0 for already-judged pair, got %+v", result)
+	}
+
+	// Verify human adjudication was preserved untouched.
+	var rel, actor, kind string
+	if err := s.db.QueryRow(`SELECT relation, marked_by_actor, marked_by_kind FROM memory_relations WHERE sync_id = ?`, relID).Scan(&rel, &actor, &kind); err != nil {
+		t.Fatalf("query relation: %v", err)
+	}
+	if rel != RelationConflictsWith || actor != "operator" || kind != "human" {
+		t.Fatalf("human-judged relation was overwritten: relation=%q actor=%q kind=%q", rel, actor, kind)
 	}
 }

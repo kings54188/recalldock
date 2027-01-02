@@ -52,7 +52,7 @@ func TestAutomaticFileEvidenceRequiresCurrentRegistrationOwner(t *testing.T) {
 				if err = s.SetCandidateAdmissionMode(mode); err != nil {
 					t.Fatal(err)
 				}
-				r, err := s.CommitMemoryCandidates(CommitMemoryCandidatesParams{SessionID: "file-owner-session", Project: p.ID, Candidates: []MemoryCandidateInput{{Category: CandidateCategoryDecision, Statement: "Use the currently reviewed source for this decision", Confidence: 0.9, EvidenceRefs: []CandidateEvidenceRef{{Kind: EvidenceKindFile, Ref: ref, Digest: digest}}}}})
+				r, err := s.CommitMemoryCandidates(CommitMemoryCandidatesParams{SessionID: "file-owner-session", Project: p.ID, Candidates: []MemoryCandidateInput{{Category: CandidateCategoryProcedure, Statement: "Use the currently reviewed source for this procedure", Confidence: 0.9, EvidenceRefs: []CandidateEvidenceRef{{Kind: EvidenceKindFile, Ref: ref, Digest: digest}}}}})
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -95,7 +95,7 @@ func (s *Store) ReplayDeferred() (result ReplayDeferredResult, err error) {
 		// Classify the error and update the deferred row.
 		newRetry := row.retryCount + 1
 		var newStatus string
-		if errors.Is(applyErr, ErrRelationFKMissing) && newRetry < deadThreshold {
+		if isTransientDeferredApplyError(applyErr) && newRetry < deadThreshold {
 			// Still retryable.
 			newStatus = "deferred"
 			result.Failed++
@@ -174,6 +174,8 @@ func (s *Store) ListDeferred(opts ListDeferredOptions) ([]DeferredRow, error) {
 	if opts.Limit > 0 {
 		query += ` LIMIT ?`
 		args = append(args, opts.Limit)
+	} else if opts.Offset > 0 {
+		query += ` LIMIT -1`
 	}
 	if opts.Offset > 0 {
 		query += ` OFFSET ?`

@@ -120,7 +120,7 @@ func TestTieredConfidenceNeverOverridesEvidence(t *testing.T) {
 			if err := s.SetCandidateAdmissionMode("tiered"); err != nil {
 				t.Fatal(err)
 			}
-			result, err := s.CommitMemoryCandidates(CommitMemoryCandidatesParams{SessionID: "candidate-session", Project: "candidate-project", Candidates: []MemoryCandidateInput{{Category: CandidateCategoryDecision, Statement: "Preserve verified evidence as a mandatory admission condition", Confidence: 1, EvidenceRefs: refs}}})
+			result, err := s.CommitMemoryCandidates(CommitMemoryCandidatesParams{SessionID: "candidate-session", Project: "candidate-project", Candidates: []MemoryCandidateInput{{Category: CandidateCategoryProcedure, Statement: "Preserve verified evidence as a mandatory admission condition", Confidence: 1, EvidenceRefs: refs}}})
 			if err != nil || result.Promoted != 0 || result.Review != 1 || result.Results[0].Reason != "evidence_not_verified" {
 				t.Fatalf("confidence overrode a hard evidence condition: %+v %v", result, err)
 			}
@@ -316,7 +316,7 @@ func submitLifecycleCandidate(t *testing.T, s *Store, sourceID int64, statement 
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := s.CommitMemoryCandidates(CommitMemoryCandidatesParams{SessionID: "candidate-session", Project: "candidate-project", Candidates: []MemoryCandidateInput{{Category: CandidateCategoryDecision, Statement: statement, Confidence: 1, EvidenceRefs: []CandidateEvidenceRef{{Kind: EvidenceKindObservation, Ref: source.SyncID, Digest: selected.SnapshotSHA256}}}}})
+	result, err := s.CommitMemoryCandidates(CommitMemoryCandidatesParams{SessionID: "candidate-session", Project: "candidate-project", Candidates: []MemoryCandidateInput{{Category: CandidateCategoryVerifiedOutcome, Statement: statement, Confidence: 1, EvidenceRefs: []CandidateEvidenceRef{{Kind: EvidenceKindObservation, Ref: source.SyncID, Digest: selected.SnapshotSHA256}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}

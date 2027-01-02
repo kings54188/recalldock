@@ -541,6 +541,28 @@ func (cs *CloudStore) ListPrincipalTokens(ctx context.Context, principalID strin
 	return tokens, nil
 }
 
+func (cs *CloudStore) GetPrincipalToken(ctx context.Context, tokenID string) (PrincipalToken, error) {
+	if cs == nil || cs.db == nil {
+		return PrincipalToken{}, fmt.Errorf("cloudstore: not initialized")
+	}
+	tokenID = strings.TrimSpace(tokenID)
+	if tokenID == "" {
+		return PrincipalToken{}, fmt.Errorf("cloudstore: token id is required")
+	}
+	const q = `
+		SELECT id::text, principal_id::text, token_prefix, '' AS token_hash, name, COALESCE(created_by_principal_id::text, ''), created_at, last_used_at, revoked_at, COALESCE(revoked_by_principal_id::text, ''), COALESCE(revocation_reason, '')
+		FROM cloud_principal_tokens
+		WHERE id = $1`
+	token, err := scanPrincipalToken(cs.db.QueryRowContext(ctx, q, tokenID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return PrincipalToken{}, ErrPrincipalTokenNotFound
+	}
+	if err != nil {
+		return PrincipalToken{}, fmt.Errorf("cloudstore: get principal token: %w", err)
+	}
+	return token, nil
+}
+
 // FindPrincipalTokenByHash looks up a managed token record and its owning
 // principal by the token's HMAC verifier hash. It is the storage-only
 // production lookup consumed (through a package-boundary-safe adapter, since

@@ -33,9 +33,10 @@ const CatalogLimit = 2 << 20
 var ErrFrameLimit = errors.New("backend response frame exceeds the configured size limit")
 
 type frameReader struct {
-	reader  *bufio.Reader
-	limit   int
-	pending []byte
+	reader      *bufio.Reader
+	limit       int
+	pending     []byte
+	deferredErr error
 }
 
 func newFrameReader(reader io.Reader, limit int) *frameReader {
@@ -58,14 +59,27 @@ func (r *frameReader) Read(p []byte) (int, error) {
 				continue
 			}
 			if err != nil {
-				r.pending = nil
-				return 0, err
+				if len(r.pending) == 0 {
+					return 0, err
+				}
+				// Deliver the already-read bytes before reporting EOF/error.
+				r.deferredErr = err
 			}
 			break
 		}
 	}
+	if len(r.pending) == 0 && r.deferredErr != nil {
+		err := r.deferredErr
+		r.deferredErr = nil
+		return 0, err
+	}
 	n := copy(p, r.pending)
 	r.pending = r.pending[n:]
+	if len(r.pending) == 0 && r.deferredErr != nil {
+		err := r.deferredErr
+		r.deferredErr = nil
+		return n, err
+	}
 	return n, nil
 }
 

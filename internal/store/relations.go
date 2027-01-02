@@ -70,12 +70,14 @@ type CandidateOptions struct {
 	Type string
 	// Limit caps the number of candidates returned. Default 3 when nil or <=0.
 	Limit int
-	// BM25Floor is the minimum BM25 score (negative; closer to 0 = better match).
-	// Candidates below the floor are excluded. Default -2.0 when nil.
+	// BM25Floor is the maximum (least negative) BM25 rank accepted by SQLite FTS5.
+	// SQLite FTS5 bm25()/rank scores are negative and more negative = stronger match;
+	// candidates with score <= BM25Floor are kept and candidates with score > BM25Floor
+	// are excluded. Default -2.0 when nil (relaxed to -0.1 on very small corpora with
+	// < 10 live observations where FTS5 IDF cannot reach -2.0).
 	//
-	// Use a pointer so that an explicit 0.0 (very strict — nothing passes) is
-	// distinguishable from the zero value (which previously collided with the
-	// default sentinel). nil means "use the default (-2.0)".
+	// Use a pointer so that an explicit 0.0 (accept any negative FTS5 match) is
+	// distinguishable from the zero value (nil = use default).
 	BM25Floor *float64
 	// SkipInsert controls whether FindCandidates inserts pending relation rows.
 	// When true, candidates are returned but NO rows are written to memory_relations.
@@ -352,6 +354,18 @@ func (s *Store) FindCandidates(savedID int64, opts CandidateOptions) ([]Candidat
 	floor := -2.0
 	if opts.BM25Floor != nil {
 		floor = *opts.BM25Floor
+	} else {
+		// SQLite FTS5 bm25() uses IDF = max(1e-6, ln((N - df + 0.5)/(df + 0.5))).
+		// On tiny corpora (< 10 live observations), matching terms appearing in
+		// >= half the corpus clamp IDF to 1e-6, giving scores around -1e-6, so
+		// -2.0 would be mathematically unreachable. Accept any negative FTS5
+		// match (<= 0.0) on tiny corpora while keeping -2.0 on real vaults.
+		var totalObs int
+		if err := s.db.QueryRow(
+			`SELECT COUNT(*) FROM observations WHERE deleted_at IS NULL AND archived_at IS NULL`,
+		).Scan(&totalObs); err == nil && totalObs < 10 {
+			floor = 0.0
+		}
 	}
 
 	// Get the saved observation to build the FTS query and for project/scope filtering.
@@ -416,9 +430,10 @@ func (s *Store) FindCandidates(savedID int64, opts CandidateOptions) ([]Candidat
 			}
 			return nil, fmt.Errorf("FindCandidates: scan: %w", err)
 		}
-		// Apply BM25 floor filter. BM25 scores are negative; closer to 0 = better.
-		// We only include rows whose score >= floor (e.g., -1.5 >= -2.0).
-		if rc.score < floor {
+		// Apply BM25 floor filter. SQLite FTS5 BM25 scores are negative;
+		// more negative (smaller) = better match. Keep rows with score <= floor
+		// (e.g., -14.6 <= -2.0 passes; -0.5 > -2.0 is excluded).
+		if rc.score > floor {
 			continue
 		}
 		raw = append(raw, rc)
@@ -1342,30 +1357,62 @@ func (s *Store) ScanProject(opts ScanOptions) (ScanResult, error) {
 		result.CandidatesFound += len(candidates)
 
 		if opts.Semantic {
-			// In semantic mode, accumulate pairs for the worker pool.
-			// We need the full content for prompt building — fetch from DB.
+			// In semantic mode, accumulate pairs for the worker pool while skipping
+			// already-judged pairs (to preserve human/agent adjudications) and
+			// deduplicating symmetric (A, B) / (B, A) pairs.
 			var srcTitle, srcType, srcContent string
-			_ = s.db.QueryRow(
-				`SELECT title, type, ifnull(content,'') FROM observations WHERE sync_id = ?`, obs.syncID,
-			).Scan(&srcTitle, &srcType, &srcContent)
-			srcSnippet := ObservationSnippet{
-				ID:      obs.id,
-				SyncID:  obs.syncID,
-				Title:   srcTitle,
-				Type:    srcType,
-				Content: srcContent,
-			}
+			srcLoaded := false
+			var srcSnippet ObservationSnippet
 
 			for _, c := range candidates {
+				var exists int
+				if err := s.db.QueryRow(
+					`SELECT 1 FROM memory_relations
+					 WHERE ((source_id = ? AND target_id = ?)
+					    OR (source_id = ? AND target_id = ?))
+					   AND judgment_status = 'judged'
+					 LIMIT 1`,
+					obs.syncID, c.SyncID, c.SyncID, obs.syncID,
+				).Scan(&exists); err == nil {
+					result.AlreadyRelated++
+					continue
+				} else if !errors.Is(err, sql.ErrNoRows) {
+					log.Printf("[store] ScanProject: pre-check obs=%s cand=%s: %v", obs.syncID, c.SyncID, err)
+					result.RelationErrors++
+					continue
+				}
+
+				key := relationPairKey(obs.syncID, c.SyncID)
+				if plannedRelations[key] {
+					result.AlreadyRelated++
+					continue
+				}
+
 				if len(semanticPairs) >= maxSemantic {
 					// Cap reached — stop adding pairs.
 					result.Capped = true
 					break
 				}
+
+				if !srcLoaded {
+					_ = s.db.QueryRow(
+						`SELECT title, type, ifnull(content,'') FROM observations WHERE sync_id = ?`, obs.syncID,
+					).Scan(&srcTitle, &srcType, &srcContent)
+					srcSnippet = ObservationSnippet{
+						ID:      obs.id,
+						SyncID:  obs.syncID,
+						Title:   srcTitle,
+						Type:    srcType,
+						Content: srcContent,
+					}
+					srcLoaded = true
+				}
+
 				var candTitle, candType, candContent string
 				_ = s.db.QueryRow(
 					`SELECT title, type, ifnull(content,'') FROM observations WHERE sync_id = ?`, c.SyncID,
 				).Scan(&candTitle, &candType, &candContent)
+				plannedRelations[key] = true
 				semanticPairs = append(semanticPairs, candidatePair{
 					sourceSnippet: srcSnippet,
 					candidateSnippet: ObservationSnippet{
@@ -1493,6 +1540,20 @@ func (s *Store) ScanProject(opts ScanOptions) (ScanResult, error) {
 					if verdict.Relation == RelationNotConflict {
 						mu.Lock()
 						result.SemanticSkipped++
+						mu.Unlock()
+						return
+					}
+
+					if !opts.Apply {
+						if !isValidRelationVerb(verdict.Relation) || verdict.Confidence < 0.0 || verdict.Confidence > 1.0 {
+							mu.Lock()
+							result.SemanticErrors++
+							mu.Unlock()
+							return
+						}
+						mu.Lock()
+						result.WouldInsert++
+						result.SemanticJudged++
 						mu.Unlock()
 						return
 					}

@@ -1,6 +1,8 @@
 package store
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 )
@@ -13,7 +15,7 @@ func (s *Store) StatsForProject(project string) (*Stats, error) {
 	if project == "" {
 		return nil, fmt.Errorf("project required for scoped stats")
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}

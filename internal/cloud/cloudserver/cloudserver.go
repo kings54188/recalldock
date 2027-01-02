@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	cloudauth "recalldock.local/recalldock/internal/cloud/auth"
@@ -67,22 +68,23 @@ type staticStatusProvider struct{ status dashboard.SyncStatus }
 func (s staticStatusProvider) Status() dashboard.SyncStatus { return s.status }
 
 type CloudServer struct {
-	store               ChunkStore
-	auth                Authenticator
-	principalAuth       principalResolver
-	projectAuth         ProjectAuthorizer
-	principalProject    PrincipalProjectAuthorizer
-	principalState      principalStateStore
-	adminIdentity       AdminIdentityStore
-	managedHasher       *cloudauth.ManagedTokenHasher
-	dashboardSessionKey []byte
-	dashboardAdmin      string
-	port                int
-	host                string
-	maxPushBodyBytes    int64
-	mux                 *http.ServeMux
-	syncStatus          dashboard.SyncStatusProvider
-	listenAndServe      func(addr string, handler http.Handler) error
+	store                 ChunkStore
+	auth                  Authenticator
+	principalAuth         principalResolver
+	projectAuth           ProjectAuthorizer
+	principalProject      PrincipalProjectAuthorizer
+	principalState        principalStateStore
+	adminIdentity         AdminIdentityStore
+	managedHasher         *cloudauth.ManagedTokenHasher
+	dashboardSessionKeyMu sync.Mutex
+	dashboardSessionKey   []byte
+	dashboardAdmin        string
+	port                  int
+	host                  string
+	maxPushBodyBytes      int64
+	mux                   *http.ServeMux
+	syncStatus            dashboard.SyncStatusProvider
+	listenAndServe        func(addr string, handler http.Handler) error
 }
 
 const defaultHost = "127.0.0.1"

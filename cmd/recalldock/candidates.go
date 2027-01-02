@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"recalldock.local/recalldock/internal/store"
 )
@@ -45,16 +46,17 @@ func cmdCandidates(cfg store.Config) {
 		return
 	}
 	if len(os.Args) < 3 {
-		fatal(errors.New("candidates requires list, show, approve, reject, revive, sweep or policy"))
+		fatal(errors.New("candidates requires list, pending, show, approve, reject, revive, sweep or policy"))
 		return
 	}
 	sub := os.Args[2]
-	optionArgs, positionals, err := splitCLIPositionals(os.Args[3:], []string{"--project", "--expected", "--reason", "--limit", "--status"})
+	valueFlags := []string{"--project", "--expected", "--reason", "--limit", "--status", "--category"}
+	optionArgs, positionals, err := splitCLIPositionals(os.Args[3:], valueFlags)
 	if err != nil {
 		fatal(err)
 		return
 	}
-	options, err := parseCLIOptions(optionArgs, []string{"--project", "--expected", "--reason", "--limit", "--status"}, []string{"--json", "--all"})
+	options, err := parseCLIOptions(optionArgs, valueFlags, []string{"--json", "--all"})
 	if err != nil {
 		fatal(err)
 		return
@@ -69,10 +71,19 @@ func cmdCandidates(cfg store.Config) {
 	}
 	project, expected := options.Values["--project"], options.Values["--expected"]
 	reason, status := options.Values["--reason"], options.Values["--status"]
+	category := options.Values["--category"]
 	all := options.Flags["--all"]
-	limit, err := options.integer("--limit", 5, 1, 20)
+	defaultLimit, maxLimit := 5, 20
+	if sub == "pending" {
+		defaultLimit, maxLimit = 50, 200
+	}
+	limit, err := options.integer("--limit", defaultLimit, 1, maxLimit)
 	if err != nil {
 		fatal(err)
+		return
+	}
+	if category != "" && sub != "pending" {
+		fatal(errors.New("--category is only supported for candidates pending"))
 		return
 	}
 	switch {
@@ -83,6 +94,15 @@ func cmdCandidates(cfg store.Config) {
 		}
 		if status != "" && status != "review" && status != "expired" && status != "promoted" && status != "rejected" && status != "all" {
 			fatal(errors.New("--status must be review, expired, promoted, rejected or all"))
+			return
+		}
+	case sub == "pending":
+		if (project == "" && !all) || (project != "" && all) || id != "" || expected != "" || reason != "" || status != "" {
+			fatal(errors.New("pending requires --project PROJECT or --all (not both), and no candidate ID or review decision flags"))
+			return
+		}
+		if category != "" && !store.IsKnownCandidateCategory(category) {
+			fatal(fmt.Errorf("unknown candidate category %q", category))
 			return
 		}
 	case sub == "sweep":
@@ -103,7 +123,7 @@ func cmdCandidates(cfg store.Config) {
 		fatal(errors.New("operator decision requires --expected SNAPSHOT_SHA256 --reason TEXT"))
 		return
 	}
-	if (sub == "list" || sub == "show") && shouldOpenStoreReadOnly(cfg) {
+	if (sub == "list" || sub == "pending" || sub == "show") && shouldOpenStoreReadOnly(cfg) {
 		cfg.ReadOnly = true
 	}
 	s, err := storeNew(cfg)
@@ -138,9 +158,11 @@ func cmdCandidates(cfg store.Config) {
 			fatal(err)
 			return
 		}
-		// Operator visibility: every inbox view reports the active admission
-		// policy so silent mode drift cannot hide behind list output.
-		fmt.Fprintf(os.Stderr, "admission policy: %s\n", s.CandidateAdmissionMode())
+		if stats, statsErr := s.CandidateReviewStats(project, time.Now().UTC()); statsErr == nil {
+			fmt.Fprintf(os.Stderr, "admission policy: %s | pending: %d (overdue: %d, expired: %d)\n", s.CandidateAdmissionMode(), stats.PendingTotal, stats.OverdueTotal, stats.ExpiredTotal)
+		} else {
+			fmt.Fprintf(os.Stderr, "admission policy: %s\n", s.CandidateAdmissionMode())
+		}
 		index := make([]map[string]any, 0, len(candidates))
 		for _, c := range candidates {
 			digest, err := store.MemoryCandidateDigest(&c)
@@ -155,6 +177,17 @@ func cmdCandidates(cfg store.Config) {
 			index = append(index, map[string]any{"id": c.SyncID, "category": c.Category, "project": c.Project, "session_origin": c.SessionOrigin, "preview": string(preview), "expires_at": c.ExpiresAt, "snapshot_sha256": digest})
 		}
 		result = index
+	case "pending":
+		summary, err := s.PendingCandidateSummary(project, category, limit, time.Now().UTC())
+		if err != nil {
+			fatal(err)
+			return
+		}
+		if !options.Flags["--json"] {
+			renderPendingCandidateSummary(summary)
+			return
+		}
+		result = summary
 	case "show":
 		c, err := s.GetMemoryCandidate(id)
 		if err != nil {
@@ -203,4 +236,18 @@ func cmdCandidates(cfg store.Config) {
 		return
 	}
 	fmt.Println(string(out))
+}
+
+func renderPendingCandidateSummary(summary store.PendingCandidateSummary) {
+	fmt.Printf("Pending candidates: %d (overdue: %d, due_within_24h: %d, expired: %d) | admission policy: %s\n",
+		summary.PendingTotal, summary.OverdueTotal, summary.DueWithin24h, summary.ExpiredTotal, summary.AdmissionMode)
+	for i, item := range summary.Items {
+		status := ""
+		if item.Overdue {
+			status = " [OVERDUE]"
+		}
+		fmt.Printf("%d. [%s] %s\n", i+1, item.Category, item.Title)
+		fmt.Printf("   id: %s | project: %s | expires_at: %s%s\n", item.ID, item.Project, item.ExpiresAt, status)
+		fmt.Printf("   preview: %s\n", item.Preview)
+	}
 }

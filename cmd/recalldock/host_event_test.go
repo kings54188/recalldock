@@ -11,6 +11,7 @@ import (
 
 	"recalldock.local/recalldock/internal/opsstore"
 	"recalldock.local/recalldock/internal/store"
+	"recalldock.local/recalldock/internal/worklog"
 )
 
 func TestHostEventCodexSubagentStartUsesNativeAgentID(t *testing.T) {
@@ -533,4 +534,282 @@ func TestHostEventAntigravitySessionStart(t *testing.T) {
 	if err != nil || session == nil || !dirMatches || session.Origin != store.SessionOriginHost {
 		t.Fatalf("lifecycle registration: %+v (want dir=%q), %v", session, wantDir, err)
 	}
+}
+
+func TestHostEventSessionEndCapturesVerifiedCheckpointAfterGatewayShutdown(t *testing.T) {
+	cfg := testConfig(t)
+	root := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	s, err := store.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.CreateRegisteredProject("order-risk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BindProjectRoot(p.ID, root); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	sid := "order-1"
+	sessionID := "claude-code-" + sid
+	send := func(name string) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]string{"session_id": sid, "cwd": root, "hook_event_name": name})
+		var out bytes.Buffer
+		if err := runHostEvent(cfg, []string{"claude-code"}, bytes.NewReader(body), &out); err != nil || out.Len() != 0 {
+			t.Fatalf("%s failed or wrote stdout: err=%v out=%q", name, err, out.String())
+		}
+	}
+	send("SessionStart")
+
+	ops, err := opsstore.Open(cfg.DataDir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gwOps := ops.WithWriter(opsstore.Writer{Host: "claude-code", GatewaySessionID: "gateway-order"})
+	if _, err := gwOps.Save(root, "order-lane", 0, opsstore.Checkpoint{
+		Checkpoint: worklog.Checkpoint{
+			Goal: "Preserve checkpoint outcomes", Summary: "Verified before gateway exit", Next: []string{"session end"},
+			Operations: []worklog.Operation{
+				{ID: "verify-order", InputFingerprint: "go-test-order", Status: "verified", Evidence: "go test ./cmd/recalldock => ok"},
+			},
+		},
+		Status: "completed",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate the host closing the MCP Gateway before firing SessionEnd.
+	endGatewayHostSessionOnShutdown(ops, "claude-code", sessionID, nil)
+	if got, err := ops.SessionVerifiedOperations(sessionID, "claude-code", root); err != nil || len(got) != 0 {
+		t.Fatalf("gateway shutdown precondition not met: got=%+v err=%v", got, err)
+	}
+	ops.Close()
+
+	send("SessionEnd")
+	// Duplicate SessionEnd after gateway-first shutdown must remain idempotent.
+	send("SessionEnd")
+
+	s, err = store.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	cands, err := s.ListMemoryCandidates(p.ID, "", 20)
+	if err != nil || len(cands) != 1 {
+		t.Fatalf("expected 1 verified_outcome candidate after gateway-first SessionEnd, got=%+v err=%v", cands, err)
+	}
+	if cands[0].Category != store.CandidateCategoryVerifiedOutcome || !strings.Contains(cands[0].Statement, "order-lane/verify-order") {
+		t.Fatalf("unexpected candidate: %+v", cands[0])
+	}
+}
+
+func TestHostEventSessionEndCapturesVerifiedCheckpointMinimalLoop(t *testing.T) {
+	t.Run("no_verified_checkpoints_zero_noise", func(t *testing.T) {
+		cfg := testConfig(t)
+		root := t.TempDir()
+		if resolved, err := filepath.EvalSymlinks(root); err == nil {
+			root = resolved
+		}
+		s, err := store.New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := s.CreateRegisteredProject("silent-loop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.BindProjectRoot(p.ID, root); err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+
+		send := func(name string) {
+			t.Helper()
+			body, _ := json.Marshal(map[string]string{"session_id": "silent-1", "cwd": root, "hook_event_name": name})
+			var out bytes.Buffer
+			if err := runHostEvent(cfg, []string{"codex"}, bytes.NewReader(body), &out); err != nil || out.Len() != 0 {
+				t.Fatalf("%s failed or wrote stdout: err=%v out=%q", name, err, out.String())
+			}
+		}
+		send("SessionStart")
+
+		// Write a checkpoint with ONLY unverified operations.
+		ops, err := opsstore.Open(cfg.DataDir, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writerOps := ops.WithWriter(opsstore.Writer{Host: "codex", HostSessionID: "codex-silent-1"})
+		if _, err := writerOps.Save(root, "work-1", 0, opsstore.Checkpoint{
+			Checkpoint: worklog.Checkpoint{
+				Goal: "Investigate without verification", Summary: "In progress", Next: []string{"test"},
+				Operations: []worklog.Operation{
+					{ID: "op-1", InputFingerprint: "fp-1", Status: "started"},
+					{ID: "op-2", InputFingerprint: "fp-2", Status: "failed"},
+				},
+			},
+			Status: "active",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		ops.Close()
+
+		send("SessionEnd")
+
+		s, err = store.New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		cands, err := s.ListMemoryCandidates(p.ID, "", 20)
+		if err != nil || len(cands) != 0 {
+			t.Fatalf("expected 0 candidates when no verified checkpoint exists: cands=%+v err=%v", cands, err)
+		}
+	})
+
+	t.Run("tiered_zero_observation_project_end_to_end_promotion", func(t *testing.T) {
+		cfg := testConfig(t)
+		root := t.TempDir()
+		if resolved, err := filepath.EvalSymlinks(root); err == nil {
+			root = resolved
+		}
+		s, err := store.New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := s.CreateRegisteredProject("fresh-loop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.BindProjectRoot(p.ID, root); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetCandidateAdmissionMode("tiered"); err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+
+		send := func(sid, name string) {
+			t.Helper()
+			body, _ := json.Marshal(map[string]string{"session_id": sid, "cwd": root, "hook_event_name": name})
+			var out bytes.Buffer
+			if err := runHostEvent(cfg, []string{"claude-code"}, bytes.NewReader(body), &out); err != nil || out.Len() != 0 {
+				t.Fatalf("%s failed or wrote stdout: err=%v out=%q", name, err, out.String())
+			}
+		}
+		send("e2e-1", "SessionStart")
+
+		// Real default plugin gateway writer (Host set, HostSessionID empty).
+		ops, err := opsstore.Open(cfg.DataDir, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gwOps := ops.WithWriter(opsstore.Writer{Host: "claude-code", GatewaySessionID: "gateway-e2e"})
+		if _, err := gwOps.Save(root, "loop-lane", 0, opsstore.Checkpoint{
+			Checkpoint: worklog.Checkpoint{
+				Goal: "Close memory loop", Summary: "Candidate auto-promotion wired", Next: []string{"deliver"},
+				Operations: []worklog.Operation{
+					{ID: "verify-store", InputFingerprint: "go-test-store", Status: "verified", Evidence: "go test ./internal/store => ok"},
+				},
+			},
+			Status: "completed",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		ops.Close()
+
+		send("e2e-1", "SessionEnd")
+		// Duplicate SessionEnd must remain idempotent and produce no extra rows.
+		send("e2e-1", "SessionEnd")
+
+		s, err = store.New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		cands, err := s.ListMemoryCandidates(p.ID, "", 20)
+		if err != nil || len(cands) != 1 {
+			t.Fatalf("expected 1 verified_outcome candidate, got=%+v err=%v", cands, err)
+		}
+		if cands[0].Category != store.CandidateCategoryVerifiedOutcome || cands[0].Status != store.CandidateStatusPromoted || cands[0].PromotedObservationSyncID == "" {
+			t.Fatalf("candidate did not auto-promote under tiered: %+v", cands[0])
+		}
+		obs, err := s.GetObservationBySyncID(cands[0].PromotedObservationSyncID)
+		if err != nil || obs == nil || !strings.Contains(obs.Content, "loop-lane/verify-store") {
+			t.Fatalf("promoted observation missing or malformed: %+v %v", obs, err)
+		}
+	})
+
+	t.Run("manual_policy_stages_pending_without_auto_promotion_and_caps_batch", func(t *testing.T) {
+		cfg := testConfig(t)
+		root := t.TempDir()
+		if resolved, err := filepath.EvalSymlinks(root); err == nil {
+			root = resolved
+		}
+		s, err := store.New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := s.CreateRegisteredProject("manual-loop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.BindProjectRoot(p.ID, root); err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+
+		send := func(name string) {
+			t.Helper()
+			body, _ := json.Marshal(map[string]string{"session_id": "manual-1", "cwd": root, "hook_event_name": name})
+			var out bytes.Buffer
+			if err := runHostEvent(cfg, []string{"codex"}, bytes.NewReader(body), &out); err != nil || out.Len() != 0 {
+				t.Fatalf("%s failed or wrote stdout: err=%v out=%q", name, err, out.String())
+			}
+		}
+		send("SessionStart")
+
+		ops, err := opsstore.Open(cfg.DataDir, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writerOps := ops.WithWriter(opsstore.Writer{Host: "codex", HostSessionID: "codex-manual-1"})
+		var opsList []worklog.Operation
+		for i := 1; i <= 10; i++ {
+			id := "op-" + string(rune('a'+i-1))
+			opsList = append(opsList, worklog.Operation{
+				ID: id, InputFingerprint: "fp-" + id, Status: "verified", Evidence: "check-" + id + " PASS",
+			})
+		}
+		if _, err := writerOps.Save(root, "cap-lane", 0, opsstore.Checkpoint{
+			Checkpoint: worklog.Checkpoint{
+				Goal: "Many verified checks", Summary: "Batch cap verification", Next: []string{"done"},
+				Operations: opsList,
+			},
+			Status: "completed",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		ops.Close()
+
+		send("SessionEnd")
+
+		s, err = store.New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		cands, err := s.ListMemoryCandidates(p.ID, store.CandidateStatusReview, 20)
+		if err != nil || len(cands) != store.MaxCandidatesPerCommit {
+			t.Fatalf("expected %d staged review candidates under manual policy, got=%d err=%v", store.MaxCandidatesPerCommit, len(cands), err)
+		}
+		stats, err := s.Stats()
+		if err != nil || stats.TotalObservations != 0 {
+			t.Fatalf("manual policy promoted observations: %+v %v", stats, err)
+		}
+	})
 }

@@ -96,7 +96,7 @@ func (s *Store) approveMemoryCandidate(id, expectedDigest, reason, automaticMode
 		}
 		var evidence *verifiedCandidateEvidence
 		if automaticMode == "checked" || automaticMode == "tiered" {
-			evidence, err = s.verifyCandidateEvidenceTx(tx, current)
+			evidence, err = s.verifyCandidateEvidenceTx(tx, current, automaticMode)
 			if err != nil {
 				return err
 			}

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -135,7 +136,7 @@ func (s *Store) ObservationHistory(id int64, includeDeleted bool, limit int, bef
 	if limit > 20 || beforeSequence < 0 {
 		return nil, fmt.Errorf("history limit must be 1..20 and cursor nonnegative")
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +184,7 @@ func (s *Store) ObservationVersion(id, sequence int64, includeDeleted bool) (Obs
 	if sequence < 1 {
 		return version, fmt.Errorf("positive history sequence required")
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return version, err
 	}

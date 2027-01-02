@@ -257,7 +257,7 @@ func (s *Store) SaveDeterministicSnapshotWithOptions(ctx context.Context, root s
 		commitFailed = true
 		return DeterministicSnapshot{}, err
 	}
-	s.hasDeterministicSnapshotsTable = true
+	s.setHasDeterministicSnapshotTable(true)
 	return rec, nil
 }
 
@@ -273,7 +273,7 @@ func (s *Store) ReadDeterministicSnapshotWithOptions(ctx context.Context, root, 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if !s.hasDeterministicSnapshotsTable {
+	if !s.hasDeterministicSnapshotTable() {
 		return nil, ErrNotFound
 	}
 	if lane != "" && !namePattern.MatchString(lane) {
@@ -299,7 +299,7 @@ func (s *Store) ReadDeterministicSnapshotWithOptions(ctx context.Context, root, 
 }
 
 func (s *Store) queryDeterministicSnapshot(q queryer, workspace, canonicalRootPath, lane, excludeSlotKey string) (*DeterministicSnapshot, error) {
-	if !s.hasDeterministicSnapshotsTable {
+	if !s.hasDeterministicSnapshotTable() {
 		return nil, nil
 	}
 	rootKey := rootOnlyWorkspaceKey(canonicalRootPath)
@@ -367,7 +367,7 @@ func (s *Store) queryDeterministicSnapshot(q queryer, workspace, canonicalRootPa
 }
 
 func (s *Store) listRecentDeterministicSnapshots(ctx context.Context, workspace, canonicalRootPath string, limit int) ([]DeterministicSnapshotSummary, error) {
-	if !s.hasDeterministicSnapshotsTable {
+	if !s.hasDeterministicSnapshotTable() {
 		return nil, nil
 	}
 	if ctx == nil {

@@ -96,9 +96,13 @@ type lease struct {
 	conn                         *connection
 	pool                         *Pool
 	refs                         int
-	released                     bool
-	timer                        *time.Timer
-	timerEpoch                   uint64
+	// adopted is true once any caller other than the initial pending owner has
+	// claimed or reused this stateful lease (protected by mu). Once adopted,
+	// pending-owner or sibling-waiter cancellation must not evict the lease.
+	adopted    bool
+	released   bool
+	timer      *time.Timer
+	timerEpoch uint64
 }
 
 type CallRequest struct {
@@ -197,13 +201,15 @@ func (p *Pool) releasePendingOwner(pending *pendingConnect) {
 	if release {
 		pending.ownerReleased = true
 		if pending.waiters == 0 && p.leases[lease.token] == lease {
-			p.removeLeaseLocked(lease.token)
 			lease.mu.Lock()
-			lease.released = true
-			lease.pool = p
+			if !lease.adopted && lease.refs <= 1 && !lease.released {
+				p.removeLeaseLocked(lease.token)
+				lease.released = true
+				lease.pool = p
+				p.retiring[lease] = struct{}{}
+				retire = true
+			}
 			lease.mu.Unlock()
-			p.retiring[lease] = struct{}{}
-			retire = true
 		}
 	}
 	p.mu.Unlock()

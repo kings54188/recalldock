@@ -38,6 +38,32 @@ func withSQLiteWriteRetry(fn func() error) error {
 	return lastErr
 }
 
+// isTransientDeferredApplyError reports whether a deferred relation replay
+// failure may succeed later (missing FK, transient SQLite lock/IO/storage
+// contention) rather than a permanent payload defect.
+func isTransientDeferredApplyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrRelationFKMissing) || isRetryableSQLiteLockError(err) {
+		return true
+	}
+	var sqliteErr *sqlite.Error
+	if errors.As(err, &sqliteErr) {
+		switch sqliteErr.Code() & 0xff {
+		case 2, 5, 6, 7, 9, 10, 13, 14, 15: // INTERNAL, BUSY, LOCKED, NOMEM, INTERRUPT, IOERR, FULL, CANTOPEN, PROTOCOL
+			return true
+		}
+	}
+	msg := strings.ToLower(err.Error())
+	for _, token := range []string{"disk i/o error", "i/o error", "database or disk is full", "out of memory", "unable to open database"} {
+		if strings.Contains(msg, token) {
+			return true
+		}
+	}
+	return false
+}
+
 func isRetryableSQLiteLockError(err error) bool {
 	if err == nil {
 		return false

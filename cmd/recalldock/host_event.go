@@ -10,9 +10,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"recalldock.local/recalldock/internal/memorypolicy"
 	"recalldock.local/recalldock/internal/opsstore"
@@ -154,6 +156,7 @@ func runHostEvent(cfg store.Config, args []string, in io.Reader, out io.Writer) 
 		if getErr != nil {
 			return nil
 		}
+		firstEnd := existing.EndedAt == nil
 		if err := s.EndSession(id, ""); err != nil {
 			return err
 		}
@@ -167,7 +170,27 @@ func runHostEvent(cfg store.Config, args []string, in io.Reader, out io.Writer) 
 			return err
 		}
 		defer ops.Close()
-		return ops.EndHostSession(id, args[0], dir)
+		var verified []opsstore.VerifiedOperation
+		var vErr error
+		if firstEnd {
+			verified, vErr = ops.SessionVerifiedOperationsIncludingEnded(id, args[0], dir)
+		}
+		if err := ops.EndHostSession(id, args[0], dir); err != nil {
+			return err
+		}
+		if vErr != nil {
+			return vErr
+		}
+		if candidates := buildVerifiedOutcomeCandidates(verified); len(candidates) > 0 {
+			if _, err := s.CommitMemoryCandidates(store.CommitMemoryCandidatesParams{
+				SessionID:  id,
+				Project:    d.Project,
+				Candidates: candidates,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	if getErr != nil {
 		if err := s.CreateSessionWithOrigin(id, d.Project, dir, store.SessionOriginHost); err != nil {
@@ -202,4 +225,69 @@ func sameHostPath(a, b string) bool {
 		return strings.EqualFold(ca, cb)
 	}
 	return ca == cb
+}
+
+func buildVerifiedOutcomeCandidates(verified []opsstore.VerifiedOperation) []store.MemoryCandidateInput {
+	if len(verified) == 0 {
+		return nil
+	}
+	ordered := append([]opsstore.VerifiedOperation(nil), verified...)
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].CreatedAt != ordered[j].CreatedAt {
+			return ordered[i].CreatedAt < ordered[j].CreatedAt
+		}
+		if ordered[i].Lane != ordered[j].Lane {
+			return ordered[i].Lane < ordered[j].Lane
+		}
+		return ordered[i].OpID < ordered[j].OpID
+	})
+	if len(ordered) > store.MaxCandidatesPerCommit {
+		ordered = ordered[len(ordered)-store.MaxCandidatesPerCommit:]
+	}
+	out := make([]store.MemoryCandidateInput, 0, len(ordered))
+	for _, v := range ordered {
+		goal := collapseSingleLine(v.Goal)
+		detail := collapseSingleLine(v.Summary)
+		if detail == "" {
+			detail = collapseSingleLine(v.InputFingerprint)
+		}
+		evidence := collapseSingleLine(v.Evidence)
+		var statement string
+		if detail == "" || detail == goal {
+			statement = fmt.Sprintf("Verified outcome [%s/%s] (%s); evidence: %s", v.Lane, v.OpID, goal, evidence)
+		} else {
+			statement = fmt.Sprintf("Verified outcome [%s/%s] (%s): %s; evidence: %s", v.Lane, v.OpID, goal, detail, evidence)
+		}
+		statement = clipUTF8Bytes(statement, 1800)
+		ref := clipUTF8Bytes(fmt.Sprintf("work-checkpoint:%s@g%d/%s %s", v.Lane, v.Generation, v.OpID, evidence), 480)
+		evRef := store.CandidateEvidenceRef{
+			Kind: store.EvidenceKindSource,
+			Ref:  ref,
+		}
+		if ts, err := time.Parse(time.RFC3339Nano, v.CreatedAt); err == nil {
+			evRef.ObservedAt = ts.UTC().Format(time.RFC3339)
+		}
+		out = append(out, store.MemoryCandidateInput{
+			Category:     store.CandidateCategoryVerifiedOutcome,
+			Statement:    statement,
+			Confidence:   0.9,
+			EvidenceRefs: []store.CandidateEvidenceRef{evRef},
+		})
+	}
+	return out
+}
+
+func collapseSingleLine(s string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(s, "\r", "")), " ")
+}
+
+func clipUTF8Bytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	n := maxBytes
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }

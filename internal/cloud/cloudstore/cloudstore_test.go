@@ -1137,3 +1137,58 @@ func TestSetDashboardAllowedProjectsInvalidatesCachedReadModel(t *testing.T) {
 		t.Fatalf("expected allowlist update to invalidate read-model cache, got load count %d", loadCalls)
 	}
 }
+
+func TestMaterializedChunkMutationsIncludesExplicitMutationsAndSoftDeletes(t *testing.T) {
+	project := "proj-explicit"
+	chunk := parseMustChunk(t, []byte(`{
+		"sessions": [
+			{"id":"s-1","project":"proj-explicit","directory":"/tmp/s-1","started_at":"2026-04-29T10:00:00Z"},
+			{"id":"s-closure","project":"other-proj","directory":"/tmp/other","started_at":"2026-04-29T09:00:00Z"}
+		],
+		"observations": [
+			{"sync_id":"obs-explicit","session_id":"s-1","project":"proj-explicit","type":"decision","title":"Old","content":"Old","scope":"project","created_at":"2026-04-29T10:01:00Z","updated_at":"2026-04-29T10:01:00Z"},
+			{"sync_id":"obs-softdel","session_id":"s-1","project":"proj-explicit","type":"note","title":"Deleted","content":"Deleted","scope":"project","deleted_at":"2026-04-29T10:05:00Z","created_at":"2026-04-29T10:01:00Z","updated_at":"2026-04-29T10:05:00Z"}
+		],
+		"mutations": [
+			{"entity":"observation","entity_key":"obs-explicit","op":"delete","project":"proj-explicit","payload":"{\"sync_id\":\"obs-explicit\",\"session_id\":\"s-1\",\"project\":\"proj-explicit\",\"deleted\":true,\"deleted_at\":\"2026-04-29T10:06:00Z\"}"},
+			{"entity":"relation","entity_key":"rel-1","op":"upsert","project":"proj-explicit","payload":"{\"sync_id\":\"rel-1\",\"source_id\":\"obs-a\",\"target_id\":\"obs-b\",\"relation\":\"conflicts_with\",\"judgment_status\":\"judged\",\"marked_by_actor\":\"agent\",\"marked_by_kind\":\"agent\",\"project\":\"proj-explicit\"}"},
+			{"entity":"dependency","entity_key":"dep-1","op":"upsert","project":"proj-explicit","payload":"{\"sync_id\":\"dep-1\",\"source_observation_sync_id\":\"obs-a\",\"dependent_observation_sync_id\":\"obs-b\",\"project\":\"proj-explicit\",\"source_revision\":1,\"status\":\"active\"}"},
+			{"entity":"resource_dependency","entity_key":"rdep-1","op":"upsert","project":"proj-explicit","payload":"{\"sync_id\":\"rdep-1\",\"source_ref\":\"git:0123456789abcdef0123456789abcdef01234567:docs/a.md#L1-L2@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"dependent_observation_sync_id\":\"obs-b\",\"project\":\"proj-explicit\",\"status\":\"active\"}"},
+			{"entity":"session","entity_key":"s-del","op":"delete","project":"proj-explicit","payload":"{\"id\":\"s-del\",\"project\":\"proj-explicit\",\"deleted\":true,\"deleted_at\":\"2026-04-29T10:07:00Z\"}"}
+		]
+	}`))
+
+	entries, err := materializedChunkMutations(project, chunk)
+	if err != nil {
+		t.Fatalf("materializedChunkMutations: %v", err)
+	}
+
+	type keyOp struct {
+		entity string
+		key    string
+		op     string
+	}
+	got := make([]keyOp, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Project != project {
+			t.Fatalf("expected project %q, got %q", project, entry.Project)
+		}
+		if !json.Valid(entry.Payload) {
+			t.Fatalf("expected valid json payload for %s/%s, got %q", entry.Entity, entry.EntityKey, string(entry.Payload))
+		}
+		got = append(got, keyOp{entry.Entity, entry.EntityKey, entry.Op})
+	}
+
+	want := []keyOp{
+		{store.SyncEntitySession, "s-1", store.SyncOpUpsert},
+		{store.SyncEntityRelation, "rel-1", store.SyncOpUpsert},
+		{store.SyncEntityDependency, "dep-1", store.SyncOpUpsert},
+		{store.SyncEntityResourceDependency, "rdep-1", store.SyncOpUpsert},
+		{store.SyncEntityObservation, "obs-softdel", store.SyncOpDelete},
+		{store.SyncEntityObservation, "obs-explicit", store.SyncOpDelete},
+		{store.SyncEntitySession, "s-del", store.SyncOpDelete},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("materialized entries mismatch:\ngot:  %+v\nwant: %+v", got, want)
+	}
+}

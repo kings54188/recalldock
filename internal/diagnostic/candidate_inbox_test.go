@@ -100,3 +100,46 @@ func TestCandidateInboxHealthyWhenFarFromExpiry(t *testing.T) {
 		t.Fatalf("expected clean ok, got %+v", report)
 	}
 }
+
+func TestCandidateInboxReportsExpiredCandidatesExplicitly(t *testing.T) {
+	s := newDiagnosticTestStore(t)
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	if err := s.CreateSession("exp-sess", "exp-proj", "/tmp/exp"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CommitMemoryCandidates(store.CommitMemoryCandidatesParams{
+		SessionID: "exp-sess", Project: "exp-proj",
+		Policy: store.CandidateAdmissionPolicy{Now: now.Add(-48 * time.Hour), TTL: time.Hour},
+		Candidates: []store.MemoryCandidateInput{{
+			Category: store.CandidateCategoryDecision, Statement: "Expired decision must not rot silently", Confidence: 0.9,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.ExpireMemoryCandidates(now.Add(-24 * time.Hour)); err != nil || n != 1 {
+		t.Fatalf("ExpireMemoryCandidates: n=%d err=%v", n, err)
+	}
+
+	report, err := NewRunner().RunOne(context.Background(), Scope{Store: s, Project: "exp-proj", Now: now}, CheckCandidateInbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Status != StatusWarning || len(report.Checks) != 1 || report.Checks[0].Result != StatusWarning {
+		t.Fatalf("expired candidate stayed silent in doctor: %+v", report)
+	}
+	var evidence map[string]any
+	if err := json.Unmarshal(report.Checks[0].Evidence, &evidence); err != nil {
+		t.Fatal(err)
+	}
+	if evidence["expired_total"] != float64(1) || evidence["pending_total"] != float64(0) {
+		t.Fatalf("unexpected evidence: %#v", evidence)
+	}
+	if !strings.Contains(report.Checks[0].Findings[0].Message, "1 expired") {
+		t.Fatalf("doctor message omitted expired count: %q", report.Checks[0].Findings[0].Message)
+	}
+
+	other, err := NewRunner().RunOne(context.Background(), Scope{Store: s, Project: "other-proj", Now: now}, CheckCandidateInbox)
+	if err != nil || other.Status != StatusOK {
+		t.Fatalf("expired count leaked across projects: %+v %v", other, err)
+	}
+}

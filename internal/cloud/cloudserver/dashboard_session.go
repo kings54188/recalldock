@@ -43,6 +43,7 @@ const authAuditActorSourceUnauthenticated = "unauthenticated"
 
 type principalStateStore interface {
 	GetPrincipal(ctx context.Context, id string) (cloudstore.Principal, error)
+	GetPrincipalToken(ctx context.Context, tokenID string) (cloudstore.PrincipalToken, error)
 }
 
 type dashboardPrincipalStore interface {
@@ -355,12 +356,26 @@ func (s *CloudServer) revalidateDashboardPrincipal(ctx context.Context, principa
 	if s.principalState == nil {
 		return cloudauth.Principal{}, fmt.Errorf("dashboard principal state store is not configured")
 	}
+	tokenID := strings.TrimSpace(principal.TokenID)
+	if tokenID == "" {
+		return cloudauth.Principal{}, cloudauth.ErrInvalidDashboardSessionToken
+	}
 	current, err := s.principalState.GetPrincipal(ctx, principal.ID)
 	if err != nil {
 		return cloudauth.Principal{}, err
 	}
 	if !current.Enabled {
 		return cloudauth.Principal{}, cloudauth.ErrPrincipalDisabled
+	}
+	token, err := s.principalState.GetPrincipalToken(ctx, tokenID)
+	if err != nil {
+		return cloudauth.Principal{}, err
+	}
+	if strings.TrimSpace(token.PrincipalID) != strings.TrimSpace(current.ID) {
+		return cloudauth.Principal{}, cloudauth.ErrInvalidDashboardSessionToken
+	}
+	if token.RevokedAt != nil {
+		return cloudauth.Principal{}, cloudauth.ErrTokenRevoked
 	}
 	revalidated := cloudauth.Principal{
 		ID:          strings.TrimSpace(current.ID),
@@ -369,7 +384,7 @@ func (s *CloudServer) revalidateDashboardPrincipal(ctx context.Context, principa
 		Role:        cloudauth.Role(strings.TrimSpace(current.Role)),
 		Enabled:     current.Enabled,
 		Source:      cloudauth.PrincipalSourceManagedToken,
-		TokenID:     strings.TrimSpace(principal.TokenID),
+		TokenID:     tokenID,
 	}
 	if err := revalidated.Validate(); err != nil {
 		return cloudauth.Principal{}, err
@@ -389,6 +404,8 @@ func (s *CloudServer) signDashboardPrincipalSession(payloadPart string) ([]byte,
 }
 
 func (s *CloudServer) dashboardPrincipalSessionKey() ([]byte, error) {
+	s.dashboardSessionKeyMu.Lock()
+	defer s.dashboardSessionKeyMu.Unlock()
 	if len(s.dashboardSessionKey) >= dashboardSessionKeyBytes {
 		return s.dashboardSessionKey, nil
 	}

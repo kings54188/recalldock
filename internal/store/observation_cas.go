@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -72,7 +73,7 @@ func selectionTx(tx *sql.Tx, obs *Observation) (ObservationSelection, error) {
 // SelectObservationForEdit is explicit selected state, not a broad memory load.
 func (s *Store) SelectObservationForEdit(id int64) (ObservationSelection, error) {
 	var selected ObservationSelection
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return selected, err
 	}
@@ -98,7 +99,7 @@ func (s *Store) ObservationSnapshotMetadata(obs *Observation) (ObservationSelect
 	if obs == nil {
 		return ObservationSelection{}, errors.New("selected observation required")
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return ObservationSelection{}, err
 	}

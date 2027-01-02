@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"testing"
@@ -57,10 +58,9 @@ func TestFindCandidates_HappyPath(t *testing.T) {
 	savedID, _ := addTestObs(t, s, "Switched from sessions to JWT for auth", "decision", "testproject", "project")
 
 	opts := CandidateOptions{
-		Project:   "testproject",
-		Scope:     "project",
-		Limit:     3,
-		BM25Floor: ptrFloat64(-2.0),
+		Project: "testproject",
+		Scope:   "project",
+		Limit:   3,
 	}
 	candidates, err := s.FindCandidates(savedID, opts)
 	if err != nil {
@@ -116,7 +116,7 @@ func TestFindCandidates_EarlyBreakDoesNotSelfBlockWithSingleConnection(t *testin
 			Project:   "testproject",
 			Scope:     "project",
 			Limit:     1,
-			BM25Floor: ptrFloat64(-10.0),
+			BM25Floor: ptrFloat64(0.0),
 		})
 		done <- findResult{candidates: candidates, err: err}
 	}()
@@ -168,7 +168,7 @@ func TestFindCandidates_ExcludesSelf(t *testing.T) {
 		Project:   "testproject",
 		Scope:     "project",
 		Limit:     5,
-		BM25Floor: ptrFloat64(-10.0), // very permissive floor to get all hits
+		BM25Floor: ptrFloat64(0.0), // permissive floor to get all FTS5 hits
 	}
 	candidates, err := s.FindCandidates(savedID, opts)
 	if err != nil {
@@ -183,55 +183,96 @@ func TestFindCandidates_ExcludesSelf(t *testing.T) {
 
 // ─── C.3 — TestFindCandidates_BM25Floor ──────────────────────────────────────
 
-// TestFindCandidates_BM25Floor verifies that raising the BM25 floor filters out
-// borderline (low-score) candidates while keeping high-score ones.
+// TestFindCandidates_BM25Floor verifies SQLite FTS5 negative-better BM25
+// threshold filtering on a realistic corpus: more negative scores are stronger
+// matches and MUST be kept (score <= floor), while weaker matches closer to 0
+// (score > floor) are filtered out.
 func TestFindCandidates_BM25Floor(t *testing.T) {
 	s := setupRelationsStore(t)
 
-	// Observation A: high similarity — many overlapping words.
-	_, _ = addTestObs(t, s, "JWT auth token session management implementation", "decision", "testproject", "project")
-
-	// Observation B: unrelated — almost nothing in common.
-	_, _ = addTestObs(t, s, "Database connection pool sizing strategy", "decision", "testproject", "project")
-
-	// Target observation — similar to A, dissimilar to B.
-	savedID, _ := addTestObs(t, s, "JWT auth token handling pattern", "decision", "testproject", "project")
-
-	// With a very permissive floor, both may appear.
-	optsPermissive := CandidateOptions{
-		Project:   "testproject",
-		Scope:     "project",
-		Limit:     5,
-		BM25Floor: ptrFloat64(-100.0),
+	// Seed 50 unrelated background observations so FTS5 IDF reaches realistic
+	// real-world magnitude (strong matches score around -10 to -15, weak single-
+	// term matches score around -1 to -4).
+	for i := 0; i < 50; i++ {
+		_, _ = addTestObs(t, s, fmt.Sprintf("Unrelated filler topic item %d alpha beta gamma", i), "note", "testproject", "project")
 	}
-	allCandidates, err := s.FindCandidates(savedID, optsPermissive)
+
+	// Strong match: shares 4 specific rare terms with target.
+	strongID, _ := addTestObs(t, s, "postgres connection pool timeout configuration", "decision", "testproject", "project")
+	// Weak match: shares only 1 term with target.
+	weakID, _ := addTestObs(t, s, "unrelated note about postgres", "note", "testproject", "project")
+
+	// Target observation.
+	savedID, _ := addTestObs(t, s, "postgres connection pool timeout tuning guide", "decision", "testproject", "project")
+
+	// Default floor (-2.0): MUST keep the strong match (previously dropped!).
+	defaultCandidates, err := s.FindCandidates(savedID, CandidateOptions{
+		Project:    "testproject",
+		Scope:      "project",
+		Limit:      5,
+		SkipInsert: true,
+	})
 	if err != nil {
-		t.Fatalf("FindCandidates (permissive): %v", err)
+		t.Fatalf("FindCandidates (default): %v", err)
+	}
+	if len(defaultCandidates) == 0 {
+		t.Fatal("default BM25Floor (-2.0) dropped strong match candidate; expected len > 0")
+	}
+	if defaultCandidates[0].ID != strongID {
+		t.Fatalf("expected strong match id=%d first, got id=%d (score=%f)", strongID, defaultCandidates[0].ID, defaultCandidates[0].Score)
+	}
+	if defaultCandidates[0].Score > -2.0 {
+		t.Fatalf("expected strong match score <= -2.0, got %f", defaultCandidates[0].Score)
 	}
 
-	// With a strict floor, only the high-similarity one should remain.
-	// BM25 scores are negative; higher (closer to 0) = better match.
-	optsStrict := CandidateOptions{
-		Project:   "testproject",
-		Scope:     "project",
-		Limit:     5,
-		BM25Floor: ptrFloat64(-0.5), // very strict — only strongly matching rows pass
-	}
-	strictCandidates, err := s.FindCandidates(savedID, optsStrict)
+	// Permissive floor (0.0): returns both strong and weak matches.
+	allCandidates, err := s.FindCandidates(savedID, CandidateOptions{
+		Project:    "testproject",
+		Scope:      "project",
+		Limit:      5,
+		BM25Floor:  ptrFloat64(0.0),
+		SkipInsert: true,
+	})
 	if err != nil {
-		t.Fatalf("FindCandidates (strict): %v", err)
+		t.Fatalf("FindCandidates (permissive 0.0): %v", err)
+	}
+	if len(allCandidates) < 2 {
+		t.Fatalf("permissive floor 0.0 should return both strong and weak matches, got %d", len(allCandidates))
 	}
 
-	// Triangulation: strict floor must yield fewer or equal candidates.
-	if len(strictCandidates) > len(allCandidates) {
-		t.Errorf("strict floor (%d) returned MORE candidates than permissive floor (%d)",
-			len(strictCandidates), len(allCandidates))
+	// Strict floor (-8.0): keeps strong match (score <= -8.0), drops weak match.
+	strictCandidates, err := s.FindCandidates(savedID, CandidateOptions{
+		Project:    "testproject",
+		Scope:      "project",
+		Limit:      5,
+		BM25Floor:  ptrFloat64(-8.0),
+		SkipInsert: true,
+	})
+	if err != nil {
+		t.Fatalf("FindCandidates (strict -8.0): %v", err)
 	}
-	// All strict candidates must have score >= floor (score is negative; >= -0.5).
+	if len(strictCandidates) != 1 || strictCandidates[0].ID != strongID {
+		t.Fatalf("strict floor -8.0 should keep only strong match (id=%d) and drop weak (id=%d), got %+v", strongID, weakID, strictCandidates)
+	}
 	for _, c := range strictCandidates {
-		if c.Score < -0.5 {
-			t.Errorf("candidate score %f is below strict floor -0.5", c.Score)
+		if c.Score > -8.0 {
+			t.Errorf("candidate score %f is weaker than strict floor -8.0", c.Score)
 		}
+	}
+
+	// Ultra-strict floor (-100.0): nothing matches.
+	ultraStrict, err := s.FindCandidates(savedID, CandidateOptions{
+		Project:    "testproject",
+		Scope:      "project",
+		Limit:      5,
+		BM25Floor:  ptrFloat64(-100.0),
+		SkipInsert: true,
+	})
+	if err != nil {
+		t.Fatalf("FindCandidates (ultra-strict -100.0): %v", err)
+	}
+	if len(ultraStrict) != 0 {
+		t.Fatalf("ultra-strict floor -100.0 should return 0 candidates, got %d", len(ultraStrict))
 	}
 }
 
@@ -249,10 +290,9 @@ func TestFindCandidates_UnrelatedTitle(t *testing.T) {
 	savedID, _ := addTestObs(t, s, "CSS grid layout responsive breakpoints", "decision", "testproject", "project")
 
 	opts := CandidateOptions{
-		Project:   "testproject",
-		Scope:     "project",
-		Limit:     3,
-		BM25Floor: ptrFloat64(-2.0),
+		Project: "testproject",
+		Scope:   "project",
+		Limit:   3,
 	}
 	candidates, err := s.FindCandidates(savedID, opts)
 	if err != nil {
@@ -826,61 +866,48 @@ func TestOrphaning_OrphanedDoesNotBlockCandidate(t *testing.T) {
 // ─── Fix 2 RED — TestFindCandidates_ExplicitZeroFloor ────────────────────────
 
 // TestFindCandidates_ExplicitZeroFloor verifies that passing BM25Floor=0 via a
-// *float64 pointer is treated as the literal value 0.0, not as "use default"
-// (-2.0). With the old float64 API, zero was indistinguishable from omitted,
-// causing the default (-2.0) to be used instead of the requested 0.0.
-//
-// We prove the fix works by comparing candidate counts:
-//   - BM25Floor=nil (default -2.0) is permissive → may return candidates
-//   - BM25Floor=ptr(0.0) is very strict (only near-perfect matches pass) → returns fewer or equal candidates
-//
-// If the zero-value collision still exists, both calls would use -2.0 and return
-// the same count, causing the test to be inconclusive (not a hard failure). The
-// critical assertion is that BM25Floor=ptr(0.0) does NOT return MORE candidates
-// than BM25Floor=nil, demonstrating the floor is being applied correctly.
+// *float64 pointer is treated as the literal value 0.0 (most permissive: every
+// negative FTS5 BM25 score <= 0.0 passes), not as "use default" (-2.0).
 func TestFindCandidates_ExplicitZeroFloor(t *testing.T) {
 	s := setupRelationsStore(t)
 
-	// Seed a highly similar observation.
-	_, _ = addTestObs(t, s, "JWT auth token session management", "decision", "testproject", "project")
-
-	// Save a moderately similar observation.
-	savedID, _ := addTestObs(t, s, "Auth token handling pattern", "decision", "testproject", "project")
-
-	// With default (nil) floor, use -2.0 — relatively permissive.
-	optsDefault := CandidateOptions{
-		Project: "testproject",
-		Scope:   "project",
-		Limit:   5,
-		// BM25Floor nil → default -2.0
+	// Seed >= 10 observations so nil BM25Floor uses the standard -2.0 default,
+	// with a common term shared across many rows so a single-term match scores
+	// between -2.0 and 0.0.
+	for i := 0; i < 12; i++ {
+		_, _ = addTestObs(t, s, fmt.Sprintf("common shared note entry %d", i), "note", "testproject", "project")
 	}
-	candidatesDefault, err := s.FindCandidates(savedID, optsDefault)
+	savedID, _ := addTestObs(t, s, "common distinct unique target", "decision", "testproject", "project")
+
+	// With default (nil) floor (-2.0): weak single-term matches (> -2.0) are excluded.
+	candidatesDefault, err := s.FindCandidates(savedID, CandidateOptions{
+		Project:    "testproject",
+		Scope:      "project",
+		Limit:      5,
+		SkipInsert: true,
+	})
 	if err != nil {
 		t.Fatalf("FindCandidates (nil floor): %v", err)
 	}
 
-	// With explicit 0.0 floor — very strict (BM25 scores are negative; >= 0 is essentially impossible).
-	optsZero := CandidateOptions{
-		Project:   "testproject",
-		Scope:     "project",
-		Limit:     5,
-		BM25Floor: ptrFloat64(0.0), // explicit zero — should NOT collide with default
-	}
-	candidatesZero, err := s.FindCandidates(savedID, optsZero)
+	// With explicit 0.0 floor — permissive (all negative BM25 scores <= 0.0 pass).
+	candidatesZero, err := s.FindCandidates(savedID, CandidateOptions{
+		Project:    "testproject",
+		Scope:      "project",
+		Limit:      5,
+		BM25Floor:  ptrFloat64(0.0), // explicit zero — should NOT collide with default (-2.0)
+		SkipInsert: true,
+	})
 	if err != nil {
 		t.Fatalf("FindCandidates (zero floor): %v", err)
 	}
 
-	// An explicit floor of 0.0 must be strictly applied (BM25 scores are always negative).
-	// Therefore zero-floor must return 0 candidates.
-	if len(candidatesZero) > 0 {
-		t.Errorf("expected 0 candidates with BM25Floor=0.0 (nothing scores >= 0); got %d (default may still be used)", len(candidatesZero))
+	if len(candidatesZero) == 0 {
+		t.Fatalf("expected explicit BM25Floor=0.0 to accept negative FTS5 matches; got 0")
 	}
-
-	// Sanity: default floor should return at least as many as zero floor.
-	if len(candidatesDefault) < len(candidatesZero) {
-		t.Errorf("default floor (%d candidates) returned fewer than zero floor (%d) — unexpected",
-			len(candidatesDefault), len(candidatesZero))
+	if len(candidatesZero) <= len(candidatesDefault) {
+		t.Errorf("expected explicit BM25Floor=0.0 (%d candidates) to be strictly more permissive than default -2.0 (%d candidates)",
+			len(candidatesZero), len(candidatesDefault))
 	}
 }
 
@@ -1521,7 +1548,7 @@ func TestFindCandidates_SkipInsert_True(t *testing.T) {
 		Project:    "testproject",
 		Scope:      "project",
 		Limit:      3,
-		BM25Floor:  ptrFloat64(-10.0),
+		BM25Floor:  ptrFloat64(0.0),
 		SkipInsert: true,
 	})
 	if err != nil {
@@ -1637,7 +1664,7 @@ func TestFindCandidates_SkipInsert_False_Regression(t *testing.T) {
 		Project:    "testproject",
 		Scope:      "project",
 		Limit:      3,
-		BM25Floor:  ptrFloat64(-10.0),
+		BM25Floor:  ptrFloat64(0.0),
 		SkipInsert: false, // explicit false — must behave exactly as before (default)
 	})
 	if err != nil {

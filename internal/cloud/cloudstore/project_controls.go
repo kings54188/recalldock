@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"recalldock.local/recalldock/internal/store"
 )
 
 // ProjectSyncControl holds the per-project sync enable/pause record.
@@ -24,6 +26,7 @@ func (cs *CloudStore) IsProjectSyncEnabled(project string) (bool, error) {
 	if cs == nil || cs.db == nil {
 		return true, nil
 	}
+	project, _ = store.NormalizeProject(strings.TrimSpace(project))
 	project = strings.TrimSpace(project)
 	if project == "" {
 		return true, nil
@@ -50,6 +53,7 @@ func (cs *CloudStore) SetProjectSyncEnabled(project string, enabled bool, update
 	if cs == nil || cs.db == nil {
 		return fmt.Errorf("cloudstore: not initialized")
 	}
+	project, _ = store.NormalizeProject(strings.TrimSpace(project))
 	project = strings.TrimSpace(project)
 	if project == "" {
 		return fmt.Errorf("cloudstore: SetProjectSyncEnabled: project is empty")
@@ -87,6 +91,7 @@ func (cs *CloudStore) GetProjectSyncControl(project string) (*ProjectSyncControl
 	if cs == nil || cs.db == nil {
 		return nil, fmt.Errorf("cloudstore: not initialized")
 	}
+	project, _ = store.NormalizeProject(strings.TrimSpace(project))
 	project = strings.TrimSpace(project)
 	if project == "" {
 		return nil, nil

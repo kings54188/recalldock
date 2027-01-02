@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,25 +16,47 @@ import (
 
 type managedDashboardPrincipalStore struct {
 	fakeStore
+	mu         sync.Mutex
 	principals map[string]cloudstore.Principal
+	tokens     map[string]cloudstore.PrincipalToken
 	getCalls   int
 }
 
 func newManagedDashboardPrincipalStore(principals ...cloudstore.Principal) *managedDashboardPrincipalStore {
-	store := &managedDashboardPrincipalStore{principals: make(map[string]cloudstore.Principal)}
+	store := &managedDashboardPrincipalStore{
+		principals: make(map[string]cloudstore.Principal),
+		tokens:     make(map[string]cloudstore.PrincipalToken),
+	}
 	for _, principal := range principals {
 		store.principals[principal.ID] = principal
+		tokenID := "tok-" + principal.ID
+		store.tokens[tokenID] = cloudstore.PrincipalToken{
+			ID:          tokenID,
+			PrincipalID: principal.ID,
+		}
 	}
 	return store
 }
 
 func (s *managedDashboardPrincipalStore) GetPrincipal(_ context.Context, id string) (cloudstore.Principal, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.getCalls++
 	principal, ok := s.principals[strings.TrimSpace(id)]
 	if !ok {
 		return cloudstore.Principal{}, cloudauth.ErrUnknownToken
 	}
 	return principal, nil
+}
+
+func (s *managedDashboardPrincipalStore) GetPrincipalToken(_ context.Context, tokenID string) (cloudstore.PrincipalToken, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	token, ok := s.tokens[strings.TrimSpace(tokenID)]
+	if !ok {
+		return cloudstore.PrincipalToken{}, cloudstore.ErrPrincipalTokenNotFound
+	}
+	return token, nil
 }
 
 func dashboardManagedPrincipal(id, role string, enabled bool) cloudauth.Principal {
@@ -163,5 +186,76 @@ func TestManagedDashboardSessionLosesAccessAfterDisableOrDemotion(t *testing.T) 
 	demoted := performDashboardRequest(srv, http.MethodGet, "/dashboard/admin", cookie)
 	if demoted.Code != http.StatusForbidden {
 		t.Fatalf("expected demoted managed admin session to lose admin access, got %d body=%q", demoted.Code, demoted.Body.String())
+	}
+}
+
+func TestManagedDashboardSessionInvalidatedWhenTokenRevoked(t *testing.T) {
+	admin := dashboardManagedPrincipal("p-admin", cloudstore.PrincipalRoleAdmin, true)
+	store := newManagedDashboardPrincipalStore(dashboardStoredPrincipal("p-admin", cloudstore.PrincipalRoleAdmin, true))
+	authn := resolvingAuth{principals: map[string]cloudauth.Principal{"admin-token": admin}}
+	srv := New(store, authn, 0, WithPrincipalStateStore(store))
+
+	cookie := managedDashboardLogin(t, srv, "admin-token", false)
+	before := performDashboardRequest(srv, http.MethodGet, "/dashboard/admin", cookie)
+	if before.Code != http.StatusOK {
+		t.Fatalf("expected active token session to access admin dashboard, got %d body=%q", before.Code, before.Body.String())
+	}
+
+	// Revoke only the managed token while keeping the principal enabled.
+	revokedAt := time.Now().UTC()
+	store.mu.Lock()
+	tok := store.tokens[admin.TokenID]
+	tok.RevokedAt = &revokedAt
+	store.tokens[admin.TokenID] = tok
+	store.mu.Unlock()
+
+	afterHome := performDashboardRequest(srv, http.MethodGet, "/dashboard", cookie)
+	if afterHome.Code != http.StatusSeeOther {
+		t.Fatalf("expected revoked token session to be redirected to login on /dashboard, got %d body=%q", afterHome.Code, afterHome.Body.String())
+	}
+	afterAdmin := performDashboardRequest(srv, http.MethodGet, "/dashboard/admin", cookie)
+	if afterAdmin.Code != http.StatusSeeOther {
+		t.Fatalf("expected revoked token session to be redirected to login on /dashboard/admin, got %d body=%q", afterAdmin.Code, afterAdmin.Body.String())
+	}
+
+	// Also verify missing/unknown token IDs fail closed.
+	store.mu.Lock()
+	delete(store.tokens, admin.TokenID)
+	store.mu.Unlock()
+	afterDeleted := performDashboardRequest(srv, http.MethodGet, "/dashboard", cookie)
+	if afterDeleted.Code != http.StatusSeeOther {
+		t.Fatalf("expected unknown token session to fail closed to login, got %d", afterDeleted.Code)
+	}
+}
+
+func TestDashboardPrincipalSessionKeyConcurrentFirstLoginsShareKey(t *testing.T) {
+	admin := dashboardManagedPrincipal("p-admin", cloudstore.PrincipalRoleAdmin, true)
+	store := newManagedDashboardPrincipalStore(dashboardStoredPrincipal("p-admin", cloudstore.PrincipalRoleAdmin, true))
+	authn := resolvingAuth{principals: map[string]cloudauth.Principal{"admin-token": admin}}
+	srv := New(store, authn, 0, WithPrincipalStateStore(store))
+
+	const workers = 16
+	start := make(chan struct{})
+	cookies := make([]*http.Cookie, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			cookies[idx] = managedDashboardLogin(t, srv, "admin-token", false)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	for i, cookie := range cookies {
+		if cookie == nil {
+			t.Fatalf("worker %d did not receive a session cookie", i)
+		}
+		rec := performDashboardRequest(srv, http.MethodGet, "/dashboard", cookie)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("cookie from concurrent login %d failed verification: status=%d body=%q", i, rec.Code, rec.Body.String())
+		}
 	}
 }

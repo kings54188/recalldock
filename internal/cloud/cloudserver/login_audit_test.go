@@ -94,6 +94,25 @@ func (s *loginAuditTestStore) GetPrincipal(_ context.Context, id string) (clouds
 	return principal, nil
 }
 
+func (s *loginAuditTestStore) GetPrincipalToken(_ context.Context, tokenID string) (cloudstore.PrincipalToken, error) {
+	tokenID = strings.TrimSpace(tokenID)
+	for _, token := range s.tokens {
+		if token.ID == tokenID {
+			return token, nil
+		}
+	}
+	if strings.HasPrefix(tokenID, "tok-") {
+		pid := strings.TrimPrefix(tokenID, "tok-")
+		if principal, ok := s.principals[pid]; ok {
+			return cloudstore.PrincipalToken{
+				ID:          tokenID,
+				PrincipalID: principal.ID,
+			}, nil
+		}
+	}
+	return cloudstore.PrincipalToken{}, cloudstore.ErrPrincipalTokenNotFound
+}
+
 func (s *loginAuditTestStore) HasActiveAdmin(context.Context) (bool, error) {
 	if s.hasActiveAdminErr != nil {
 		return false, s.hasActiveAdminErr

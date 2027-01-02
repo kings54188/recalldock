@@ -68,12 +68,12 @@ def main():
             file.write_text('Reviewed synthetic source bytes for an explicitly registered file\n')
             registered = cli('resources', 'register', '--project', project, '--observation-id', source['id'], '--file', file, decode=True)['identity']
             file_ref = {'kind': 'file', 'ref': registered['source_ref'], 'digest': registered['sha256']}
-            pending = other.call('mem_commit_session', {'session_id': 'codex-foreign', 'project': foreign_project, 'candidates': [{'category': 'decision', 'statement': 'Keep the foreign project admission under its own explicit scope', 'confidence': 0.9, 'evidence_refs': [foreign_ref]}]})
+            pending = other.call('mem_commit_session', {'session_id': 'codex-foreign', 'project': foreign_project, 'candidates': [{'category': 'procedure', 'statement': 'Keep the foreign project admission under its own explicit scope', 'confidence': 0.9, 'evidence_refs': [foreign_ref]}]})
             assert not pending.get('isError'), pending
             foreign_candidate = json.loads(pending['content'][0]['text'])['candidate_ids'][0]
             cli('candidates', 'policy', '--all', '--mode', 'tiered')
 
-            def submit(key, statement, refs, confidence=0.99, category='decision', topic='', expected_auto=False, expected_rejected=False):
+            def submit(key, statement, refs, confidence=0.99, category='procedure', topic='', expected_auto=False, expected_rejected=False):
                 candidate = {'category': category, 'statement': statement, 'confidence': confidence, 'evidence_refs': refs}
                 if topic:
                     candidate['proposed_topic_key'] = topic
@@ -81,7 +81,7 @@ def main():
                 assert not r.get('isError'), r
                 value = json.loads(r['content'][0]['text'])
                 entry = value['results'][0]
-                results.append({'case': key, 'confidence': confidence, 'expected_auto': expected_auto, 'expected_rejected': expected_rejected, 'status': entry['status'], 'reason': entry.get('reason', ''), 'promoted': value['promoted'], 'review': value['review'], 'rejected': value['rejected'], 'duplicate': value['duplicate']})
+                results.append({'case': key, 'category': category, 'confidence': confidence, 'expected_auto': expected_auto, 'expected_rejected': expected_rejected, 'status': entry['status'], 'reason': entry.get('reason', ''), 'promoted': value['promoted'], 'review': value['review'], 'rejected': value['rejected'], 'duplicate': value['duplicate']})
                 return value
 
             submit('verified-observation', 'Use the selected reviewed source for automatic admission', [ref], confidence=0.9, expected_auto=True)
@@ -89,6 +89,13 @@ def main():
                 foreign_status = db.execute('SELECT status FROM memory_candidates WHERE sync_id=?', (foreign_candidate,)).fetchone()[0]
             submit('verified-file', 'Keep registered source bytes linked to durable procedures', [file_ref], confidence=0.9, category='procedure', expected_auto=True)
             submit('threshold-eligible', 'Retain current evidence at the configured eligibility boundary', [ref], confidence=0.85, expected_auto=True)
+            submit('decision-requires-review', 'Keep architectural decisions queued for explicit operator approval', [ref], confidence=0.99, category='decision')
+            submit('verified-outcome-test', 'Store admission tests verified the tiered verified_outcome boundary', [{'kind': 'test', 'ref': 'go test ./internal/store => ok'}], confidence=0.9, category='verified_outcome', expected_auto=True)
+            submit('verified-outcome-command', 'Static vet check verified zero diagnostics at the eligibility boundary', [{'kind': 'command', 'ref': 'go vet ./... => exit 0'}], confidence=0.85, category='verified_outcome', expected_auto=True)
+            submit('verified-outcome-source', 'Session checkpoint verified the end-to-end admission outcome', [{'kind': 'source', 'ref': 'work-checkpoint:main@g2/verify-loop'}], confidence=0.9, category='verified_outcome', expected_auto=True)
+            submit('verified-outcome-below-threshold', 'Keep verified outcomes below the 0.85 confidence floor in review', [{'kind': 'test', 'ref': 'go test ./internal/store => ok'}], confidence=0.84, category='verified_outcome')
+            submit('verified-outcome-no-evidence', 'Keep verified outcomes without evidence refs in review', [], confidence=0.99, category='verified_outcome')
+            submit('verified-outcome-mixed-bad-observation', 'Reject mixed verified outcomes containing an invalid observation digest', [{'kind': 'test', 'ref': 'go test ./internal/store => ok'}, dict(ref, digest='0' * 64)], confidence=0.99, category='verified_outcome')
             submit('low-confidence', 'Review uncertain interpretations despite an existing source', [ref], confidence=0.5)
             submit('below-threshold', 'Review candidates below the current explicit tier eligibility floor', [ref], confidence=0.84)
             submit('non-durable-tier', 'Prefer a particular presentation for this local session', [ref], category='user_preference')

@@ -31,6 +31,7 @@ func TestMainCommandHelpIsConfigFree(t *testing.T) {
 		{"cloud", "serve", "--help"}, {"cloud", "upgrade", "doctor", "--help"},
 		{"setup", "--help"}, {"protocol-mode", "--help"},
 		{"obsidian-export", "--help"}, {"candidate-hook", "--help"},
+		{"candidates", "--help"}, {"candidates", "pending", "--help"},
 	}
 	for _, args := range commands {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {

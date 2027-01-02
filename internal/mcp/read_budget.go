@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -62,10 +63,11 @@ func (g *mcpReadGate) budgetFor(project string) (store.ReadBudgetState, error) {
 		}
 		return g.state, nil
 	}
-	if g.state.ID != "" && g.state.Project == project {
+	now := time.Now().UTC()
+	if g.state.ID != "" && g.state.Project == project && !g.state.Expired(now) {
 		return g.state, nil
 	}
-	if state, ok := g.budgets[project]; ok {
+	if state, ok := g.budgets[project]; ok && !state.Expired(now) {
 		return state, nil
 	}
 	state, err := g.s.CreateReadBudget(project, g.tokens)

@@ -221,6 +221,7 @@ type mutationSessionPayload struct {
 	ID         string  `json:"id"`
 	Project    string  `json:"project"`
 	Directory  string  `json:"directory,omitempty"`
+	Origin     string  `json:"origin,omitempty"`
 	StartedAt  string  `json:"started_at,omitempty"`
 	EndedAt    *string `json:"ended_at,omitempty"`
 	Summary    *string `json:"summary,omitempty"`
@@ -230,23 +231,32 @@ type mutationSessionPayload struct {
 }
 
 type mutationObservationPayload struct {
-	SyncID         string  `json:"sync_id"`
-	SessionID      string  `json:"session_id"`
-	Type           string  `json:"type"`
-	Title          string  `json:"title"`
-	Content        string  `json:"content"`
-	ToolName       *string `json:"tool_name,omitempty"`
-	Project        *string `json:"project,omitempty"`
-	Scope          string  `json:"scope"`
-	TopicKey       *string `json:"topic_key,omitempty"`
-	RevisionCount  int     `json:"revision_count,omitempty"`
-	DuplicateCount int     `json:"duplicate_count,omitempty"`
-	LastSeenAt     *string `json:"last_seen_at,omitempty"`
-	CreatedAt      string  `json:"created_at,omitempty"`
-	UpdatedAt      string  `json:"updated_at,omitempty"`
-	Deleted        bool    `json:"deleted,omitempty"`
-	DeletedAt      *string `json:"deleted_at,omitempty"`
-	HardDelete     bool    `json:"hard_delete,omitempty"`
+	ArchivedAt      *string `json:"archived_at,omitempty"`
+	SyncID          string  `json:"sync_id"`
+	SessionID       string  `json:"session_id"`
+	Type            string  `json:"type"`
+	MemoryClass     string  `json:"memory_class,omitempty"`
+	MemoryPath      string  `json:"memory_path,omitempty"`
+	Abstract        string  `json:"abstract,omitempty"`
+	Overview        string  `json:"overview,omitempty"`
+	SummaryState    string  `json:"summary_state,omitempty"`
+	SummaryRevision int     `json:"summary_revision,omitempty"`
+	StaleAt         *string `json:"stale_at,omitempty"`
+	StaleReason     *string `json:"stale_reason,omitempty"`
+	Title           string  `json:"title"`
+	Content         string  `json:"content"`
+	ToolName        *string `json:"tool_name,omitempty"`
+	Project         *string `json:"project,omitempty"`
+	Scope           string  `json:"scope"`
+	TopicKey        *string `json:"topic_key,omitempty"`
+	RevisionCount   int     `json:"revision_count,omitempty"`
+	DuplicateCount  int     `json:"duplicate_count,omitempty"`
+	LastSeenAt      *string `json:"last_seen_at,omitempty"`
+	CreatedAt       string  `json:"created_at,omitempty"`
+	UpdatedAt       string  `json:"updated_at,omitempty"`
+	Deleted         bool    `json:"deleted,omitempty"`
+	DeletedAt       *string `json:"deleted_at,omitempty"`
+	HardDelete      bool    `json:"hard_delete,omitempty"`
 }
 
 type mutationPromptPayload struct {
@@ -382,6 +392,7 @@ func normalizeMutationPayload(entity, op, payload, project string) (normalizedPa
 		}
 		body.ID = strings.TrimSpace(body.ID)
 		body.Directory = strings.TrimSpace(body.Directory)
+		body.Origin = strings.TrimSpace(body.Origin)
 		if body.ID == "" {
 			return "", "", fmt.Errorf("session payload id is required")
 		}
@@ -390,6 +401,7 @@ func normalizeMutationPayload(entity, op, payload, project string) (normalizedPa
 		}
 		if op == store.SyncOpDelete {
 			body.Directory = ""
+			body.Origin = ""
 			body.StartedAt = ""
 			body.EndedAt = nil
 			body.Summary = nil

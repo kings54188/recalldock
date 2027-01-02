@@ -767,7 +767,7 @@ func TestLifecycleConcurrentAdmissionAndInvalidation(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		<-start
-		admitted, admissionErr = s.CommitMemoryCandidates(CommitMemoryCandidatesParams{SessionID: "candidate-session", Project: "candidate-project", Candidates: []MemoryCandidateInput{{Category: CandidateCategoryDecision, Statement: "Concurrent admission must share an authoritative source snapshot with invalidation", Confidence: 1, EvidenceRefs: []CandidateEvidenceRef{{Kind: EvidenceKindObservation, Ref: tail.SyncID, Digest: selected.SnapshotSHA256}}}}})
+		admitted, admissionErr = s.CommitMemoryCandidates(CommitMemoryCandidatesParams{SessionID: "candidate-session", Project: "candidate-project", Candidates: []MemoryCandidateInput{{Category: CandidateCategoryVerifiedOutcome, Statement: "Concurrent admission must share an authoritative source snapshot with invalidation", Confidence: 1, EvidenceRefs: []CandidateEvidenceRef{{Kind: EvidenceKindObservation, Ref: tail.SyncID, Digest: selected.SnapshotSHA256}}}}})
 	}()
 	go func() {
 		defer wg.Done()

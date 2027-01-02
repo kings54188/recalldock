@@ -4,14 +4,27 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sync/atomic"
 )
+
+func (s *Store) hasDeterministicSnapshotTable() bool {
+	return atomic.LoadUint32(&s.hasDeterministicSnapshotsTable) != 0
+}
+
+func (s *Store) setHasDeterministicSnapshotTable(v bool) {
+	if v {
+		atomic.StoreUint32(&s.hasDeterministicSnapshotsTable, 1)
+		return
+	}
+	atomic.StoreUint32(&s.hasDeterministicSnapshotsTable, 0)
+}
 
 type Store struct {
 	db                             *sql.DB
 	dir                            string
 	ID                             string
 	hasWriterColumn                bool
-	hasDeterministicSnapshotsTable bool
+	hasDeterministicSnapshotsTable uint32
 	ownsDB                         bool
 	writer                         *Writer
 }

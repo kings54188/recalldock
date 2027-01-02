@@ -313,10 +313,13 @@ func (m *Manager) Run(ctx context.Context) {
 		return
 	}
 	innerCtx, cancel := context.WithCancel(ctx)
+	// Register the WaitGroup worker before publishing cancelFn so a
+	// concurrent Stop() cannot observe cancelFn and call wg.Wait() before
+	// Add(1) has happened.
+	m.wg.Add(1)
 	m.cancelFn = cancel
 	m.mu.Unlock()
 
-	m.wg.Add(1)
 	defer m.wg.Done()
 	defer cancel()
 	defer m.releaseLease()
@@ -578,6 +581,7 @@ func (m *Manager) pull(ctx context.Context) error {
 			return fmt.Errorf("transport pull: %w", err)
 		}
 
+		batchStartSeq := sinceSeq
 		for _, rm := range resp.Mutations {
 			localMut := store.SyncMutation{
 				Seq:        rm.Seq,
@@ -604,6 +608,9 @@ func (m *Manager) pull(ctx context.Context) error {
 
 		if !resp.HasMore {
 			break
+		}
+		if len(resp.Mutations) == 0 || sinceSeq <= batchStartSeq {
+			return fmt.Errorf("transport pull: has_more response made no cursor progress (since_seq=%d)", batchStartSeq)
 		}
 	}
 
@@ -684,21 +691,37 @@ func (m *Manager) computeBackoff(failures int) time.Duration {
 	if failures <= 0 {
 		return m.cfg.BaseBackoff
 	}
+	maxBackoff := m.cfg.MaxBackoff
+	base := maxBackoff
 	exp := math.Pow(2, float64(failures-1))
-	base := time.Duration(float64(m.cfg.BaseBackoff) * exp)
-	if base > m.cfg.MaxBackoff {
-		base = m.cfg.MaxBackoff
+	scaled := float64(m.cfg.BaseBackoff) * exp
+	// Guard against float64->int64 overflow (e.g. Inf or values above
+	// math.MaxInt64), which otherwise converts to MinInt64 and panics in
+	// rand.Int63n below.
+	if !math.IsNaN(scaled) && !math.IsInf(scaled, 0) && scaled < float64(maxBackoff) && scaled > 0 {
+		base = time.Duration(scaled)
+	}
+	if base > maxBackoff || base < 0 {
+		base = maxBackoff
 	}
 	// ±25% jitter: uniform in [-base/4, +base/4].
 	// rand.Int63n(int64(base/2)+1) gives [0, base/2]; subtracting base/4 shifts to [-base/4, +base/4].
-	jitter := time.Duration(rand.Int63n(int64(base/2)+1)) - base/4
+	half := base / 2
+	if half < 0 {
+		half = 0
+	}
+	jitter := time.Duration(rand.Int63n(int64(half)+1)) - base/4
 	result := base + jitter
-	if result > m.cfg.MaxBackoff {
-		result = m.cfg.MaxBackoff
+	if result > maxBackoff || result < 0 {
+		result = maxBackoff
 	}
 	// Floor at BaseBackoff/2 to avoid extremely short intervals on large negative jitter.
-	if result < m.cfg.BaseBackoff/2 {
-		result = m.cfg.BaseBackoff / 2
+	floor := m.cfg.BaseBackoff / 2
+	if floor > maxBackoff {
+		floor = maxBackoff
+	}
+	if result < floor {
+		result = floor
 	}
 	return result
 }

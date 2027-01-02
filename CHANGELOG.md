@@ -4,6 +4,14 @@
 
 版本以 annotated tag 与不可变平台包（Linux x64 `.tar.gz` 与 Windows x64 `.zip`）交付：每个正式版本从干净提交构建，包内附 `release.json` 与 SHA256 校验；安装、备份与回滚说明见 [docs/INSTALLATION.md](docs/INSTALLATION.md)、[docs/WINDOWS.md](docs/WINDOWS.md) 与 [docs/RELEASE.md](docs/RELEASE.md)。破坏性变更在对应版本条目中显式标注迁移路径。
 
+## 0.5.14 — 2027-01-01（记忆闭环、审查 18 条修复与 SessionEnd 退出顺序修复）
+
+- **feat(memory-loop)** `verified_outcome` 候选在 `tiered` 策略下自动准入、在 `manual` 策略下进入人工复核；`SessionEnd` 宿主钩子把已登记的 verified checkpoint 操作沉淀为记忆候选；新增 `candidates pending` 待审摘要导出（含到期/逾期/过期统计与 `--category` 过滤），`doctor` 记忆收件箱检查补充过期计数，评测脚本同步新策略。
+- **fix(audit)** 修复 2026-12-27 审查发现的 18 条缺陷：2 条 Critical（云同步 `chunkcodec` 保留归档/层级/摘要/过期与会话来源字段；`store` 修正 FTS5 BM25 负值阈值过滤并保留小语料回退）、6 条 High（云 mutation 项目名归一化与显式 mutation 物化、Gateway lease 认领/唤醒竞态、`ScanProject` 只读与关系去重、dashboard 会话 key 并发保护、令牌吊销重校验）以及 10 条 Medium/Low（自动同步关闭与状态竞争、dashboard 查询缓存代际、Gateway frame EOF、读写预算过期、确定性快照并发、RABM 清扫锁、只读事务、延迟查询与观测 CAS/历史等）。
+- **fix(host-lifecycle)** 修复 Gateway 先于 `SessionEnd` 退出时静默丢失 checkpoint 沉淀：`SessionEnd` 在宿主会话首次结束时仍可读取已标记结束的 host session 中的 verified 操作，同时以主会话首次结束状态保证重复 `SessionEnd` 幂等，不再依赖 Gateway 是否仍存活。
+- **test(host-lifecycle)** 新增回归测试复现 Gateway 先关闭再触发 `SessionEnd` 的顺序，验证候选生成与重复 `SessionEnd` 幂等。
+- **compatibility** CLI/MCP 固定七工具、SQLite 双库 Schema、同步分块格式、Gateway 授权指纹、宿主插件与受保护安装回滚契约均保持向后兼容。
+
 ## 0.5.13 — 2026-12-26（Issue #10 修复、检索/聚类/同步性能优化、lint 棘轮与 Go 1.26 安全升级）
 
 - **fix(diagnostics)** 修复 Issue #10：`recalldock doctor --check sqlite_lock_contention` 改用 `PRAGMA wal_checkpoint(NOOP)` 观测 WAL 状态，避免只读诊断触发 WAL checkpoint 写入并与常驻 WAL 读连接冲突；同步补充 `ErrChanged` 的 `recalldock gateway discover --server <id>` 提示与 Windows `cwd_from_roots` 配置说明。

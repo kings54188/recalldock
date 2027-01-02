@@ -893,35 +893,47 @@ func (cs *CloudStore) loadDashboardReadModel() (dashboardReadModel, error) {
 		return dashboardReadModel{}, fmt.Errorf("cloudstore: not initialized")
 	}
 
-	cs.dashboardReadModelMu.RLock()
-	if cs.dashboardReadModelOK {
-		cached := cs.dashboardReadModel
+	for {
+		cs.dashboardReadModelMu.RLock()
+		if cs.dashboardReadModelOK {
+			cached := cs.dashboardReadModel
+			cs.dashboardReadModelMu.RUnlock()
+			return cached, nil
+		}
+		gen := cs.dashboardReadModelGen
 		cs.dashboardReadModelMu.RUnlock()
+
+		var (
+			model dashboardReadModel
+			err   error
+		)
+		if cs.dashboardReadModelLoad != nil {
+			model, err = cs.dashboardReadModelLoad()
+		} else {
+			model, err = cs.buildDashboardReadModel()
+		}
+		if err != nil {
+			return dashboardReadModel{}, err
+		}
+
+		cs.dashboardReadModelMu.Lock()
+		if cs.dashboardReadModelOK {
+			cached := cs.dashboardReadModel
+			cs.dashboardReadModelMu.Unlock()
+			return cached, nil
+		}
+		if cs.dashboardReadModelGen != gen {
+			// An invalidation happened while we were building; discard this
+			// potentially stale snapshot and rebuild instead of caching it.
+			cs.dashboardReadModelMu.Unlock()
+			continue
+		}
+		cs.dashboardReadModel = model
+		cs.dashboardReadModelOK = true
+		cached := cs.dashboardReadModel
+		cs.dashboardReadModelMu.Unlock()
 		return cached, nil
 	}
-	cs.dashboardReadModelMu.RUnlock()
-
-	var (
-		model dashboardReadModel
-		err   error
-	)
-	if cs.dashboardReadModelLoad != nil {
-		model, err = cs.dashboardReadModelLoad()
-	} else {
-		model, err = cs.buildDashboardReadModel()
-	}
-	if err != nil {
-		return dashboardReadModel{}, err
-	}
-
-	cs.dashboardReadModelMu.Lock()
-	defer cs.dashboardReadModelMu.Unlock()
-	if cs.dashboardReadModelOK {
-		return cs.dashboardReadModel, nil
-	}
-	cs.dashboardReadModel = model
-	cs.dashboardReadModelOK = true
-	return cs.dashboardReadModel, nil
 }
 
 func (cs *CloudStore) buildDashboardReadModel() (dashboardReadModel, error) {

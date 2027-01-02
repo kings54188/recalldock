@@ -50,14 +50,14 @@ type MCPConfig struct {
 	// auto-resolution; per-call project arguments remain separately validated.
 	DefaultProject string
 
-	// BM25Floor overrides the default BM25 score floor used by FindCandidates
-	// during conflict candidate detection (REQ-001). The floor is the minimum
-	// acceptable BM25 rank (negative; closer to 0 = better match). Candidates
-	// whose score falls below this threshold are excluded.
+	// BM25Floor overrides the default BM25 score threshold used by FindCandidates
+	// during conflict candidate detection (REQ-001). SQLite FTS5 BM25 ranks are
+	// negative (more negative = stronger match); candidates with score <= floor
+	// are kept and candidates with score > floor are excluded.
 	//
-	// nil means "use the store default" (-2.0). An explicit pointer value
-	// (including 0.0) is forwarded directly. Using a pointer avoids the
-	// zero-value ambiguity where 0.0 would otherwise be indistinguishable
+	// nil means "use the store default" (-2.0 on normal corpora). An explicit
+	// pointer value (including 0.0) is forwarded directly. Using a pointer avoids
+	// the zero-value ambiguity where 0.0 would otherwise be indistinguishable
 	// from "not set".
 	BM25Floor *float64
 

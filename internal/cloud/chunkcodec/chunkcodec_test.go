@@ -427,3 +427,69 @@ func TestCanonicalizeForProjectAcceptsSessionDeleteMutation(t *testing.T) {
 		t.Fatalf("expected canonical session delete payload without directory, got %#v", payload)
 	}
 }
+
+func TestCanonicalizeForProjectPreservesObservationLifecycleAndSessionOrigin(t *testing.T) {
+	raw := []byte(`{
+		"mutations": [
+			{
+				"entity": "session",
+				"entity_key": "sess-origin",
+				"op": "upsert",
+				"project": "wrong",
+				"payload": "{\"id\":\"sess-origin\",\"project\":\"wrong\",\"directory\":\"/tmp/sess-origin\",\"origin\":\"host\",\"started_at\":\"2026-04-10T12:00:00Z\"}"
+			},
+			{
+				"entity": "observation",
+				"entity_key": "obs-rich",
+				"op": "upsert",
+				"project": "wrong",
+				"payload": "{\"sync_id\":\"obs-rich\",\"session_id\":\"sess-origin\",\"type\":\"decision\",\"title\":\"archived and stale\",\"content\":\"preserve all fields\",\"scope\":\"project\",\"project\":\"wrong\",\"archived_at\":\"2026-04-11T00:00:00Z\",\"memory_class\":\"architecture\",\"memory_path\":\"arch/db\",\"abstract\":\"short abstract\",\"overview\":\"detailed overview\",\"summary_state\":\"ready\",\"summary_revision\":3,\"stale_at\":\"2026-04-12T00:00:00Z\",\"stale_reason\":\"source_updated\"}"
+			}
+		]
+	}`)
+
+	normalized, err := CanonicalizeForProject(raw, "proj-a")
+	if err != nil {
+		t.Fatalf("canonicalize: %v", err)
+	}
+
+	var chunk struct {
+		Mutations []store.SyncMutation `json:"mutations"`
+	}
+	if err := json.Unmarshal(normalized, &chunk); err != nil {
+		t.Fatalf("decode canonicalized chunk: %v", err)
+	}
+	if len(chunk.Mutations) != 2 {
+		t.Fatalf("expected 2 mutations, got %d", len(chunk.Mutations))
+	}
+
+	var sessPayload map[string]any
+	if err := json.Unmarshal([]byte(chunk.Mutations[0].Payload), &sessPayload); err != nil {
+		t.Fatalf("decode session payload: %v", err)
+	}
+	if sessPayload["origin"] != "host" {
+		t.Fatalf("expected session origin \"host\" preserved, got %#v", sessPayload["origin"])
+	}
+
+	var obsPayload map[string]any
+	if err := json.Unmarshal([]byte(chunk.Mutations[1].Payload), &obsPayload); err != nil {
+		t.Fatalf("decode observation payload: %v", err)
+	}
+	wantObs := map[string]any{
+		"archived_at":      "2026-04-11T00:00:00Z",
+		"memory_class":     "architecture",
+		"memory_path":      "arch/db",
+		"abstract":         "short abstract",
+		"overview":         "detailed overview",
+		"summary_state":    "ready",
+		"summary_revision": float64(3),
+		"stale_at":         "2026-04-12T00:00:00Z",
+		"stale_reason":     "source_updated",
+		"project":          "proj-a",
+	}
+	for k, want := range wantObs {
+		if obsPayload[k] != want {
+			t.Fatalf("observation payload[%q] = %#v, want %#v", k, obsPayload[k], want)
+		}
+	}
+}
