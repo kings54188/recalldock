@@ -82,7 +82,7 @@ func (s *Store) sessionVerifiedOperations(sessionID, host, root string, includeE
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var results []VerifiedOperation
 	currentLane := ""
@@ -216,6 +216,9 @@ func (s *Store) sessionVerifiedOperations(sessionID, host, root string, includeE
 		}
 	}
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
 		return nil, err
 	}
 	flushLane()

@@ -678,7 +678,7 @@ func (s *Store) PendingCandidateSummary(project, category string, limit int, now
 	if err != nil {
 		return PendingCandidateSummary{}, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	items := make([]PendingCandidateItem, 0)
 	for rows.Next() {
 		c, err := scanMemoryCandidate(rows)
@@ -706,6 +706,9 @@ func (s *Store) PendingCandidateSummary(project, category string, limit int, now
 		})
 	}
 	if err := rows.Err(); err != nil {
+		return PendingCandidateSummary{}, err
+	}
+	if err := rows.Close(); err != nil {
 		return PendingCandidateSummary{}, err
 	}
 	return PendingCandidateSummary{

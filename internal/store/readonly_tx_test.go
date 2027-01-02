@@ -34,9 +34,8 @@ func TestReadOnlyStoreMethodsDoNotTakeWriteLock(t *testing.T) {
 		t.Fatalf("holder begin: %v", err)
 	}
 	defer htx.Rollback()
-	if _, err := htx.Exec(`INSERT INTO sessions (id, project, directory) VALUES ('holder-session', 'history-project', '/tmp')`); err == nil {
-		// Lock is already held by BEGIN IMMEDIATE; ignore write success if any.
-	}
+	// Lock is already held by BEGIN IMMEDIATE; ignore write success if any.
+	_, _ = htx.Exec(`INSERT INTO sessions (id, project, directory) VALUES ('holder-session', 'history-project', '/tmp')`)
 
 	check := func(name string, err error) {
 		t.Helper()
